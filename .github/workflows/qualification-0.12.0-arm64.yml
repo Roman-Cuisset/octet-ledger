@@ -24,79 +24,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Check architecture, ZIP, runtime, CLI and dashboard
+      # Run 51427558365 already qualified the CLI, dashboard, bundled runtime and Release suite.
+      - name: Recheck native architecture and the frozen ZIP SHA-256
         id: candidate
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Path $env:EVIDENCE -Force | Out-Null
-          $architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
-          if ($env:RUNNER_ARCH -ne 'ARM64' -or $architecture -ne 'Arm64') { throw "Expected an ARM64 host, got $env:RUNNER_ARCH / $architecture." }
+          if ($env:RUNNER_ARCH -ne 'ARM64' -or [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'Arm64') { throw 'Expected native ARM64.' }
           $sha = (Get-FileHash -LiteralPath $env:PACKAGE -Algorithm SHA256).Hash
           if ($sha -ne $env:EXPECTED_SHA256) { throw 'Unexpected ZIP SHA-256.' }
-          $archive = Get-Item -LiteralPath $env:PACKAGE
-          $work = Join-Path $env:RUNNER_TEMP 'OctetLedger candidate ARM64'
-          Expand-Archive -LiteralPath $archive.FullName -DestinationPath $work
-          $exe = Join-Path $work 'octetledger.exe'
-          $data = Join-Path $work 'test data'
-          $pe = [IO.File]::ReadAllBytes($exe)
-          $machine = [BitConverter]::ToUInt16($pe, [BitConverter]::ToInt32($pe, 60) + 4)
-          if ($machine -ne 0xAA64) { throw "Unexpected PE machine $machine." }
-          $env:DOTNET_HOST_TRACE = '1'
-          $env:DOTNET_HOST_TRACEFILE = Join-Path $work 'host-runtime.txt'
-          try {
-            $version = & $exe --data-dir $data version --verbose
-            if ($LASTEXITCODE -or $version[0] -ne 'OctetLedger 0.12.0' -or ($version -join "`n") -notmatch 'Architecture:\s*arm64\b') { throw "Wrong candidate version or process architecture. $version" }
-          } finally {
-            Remove-Item Env:DOTNET_HOST_TRACE,Env:DOTNET_HOST_TRACEFILE
-          }
-          $runtime = @(Select-String -LiteralPath (Join-Path $work 'host-runtime.txt') -Pattern 'runtimepack\.Microsoft\.NETCore\.App\.Runtime\.win-arm64/10\.0\.16\b')
-          if (!$runtime) { throw 'Expected bundled ARM64 runtime 10.0.16.' }
-          $runtime.Line | Set-Content "$env:EVIDENCE/runtime.txt"
-          $version | Select-String '^(OctetLedger |Architecture:)' | ForEach-Object Line | Set-Content "$env:EVIDENCE/version.txt"
-
-          & $exe --data-dir $data collect
-          if ($LASTEXITCODE) { throw 'CLI collect failed.' }
-          & $exe --data-dir $data database check
-          if ($LASTEXITCODE) { throw 'CLI SQLite check failed.' }
-          $totals = & $exe --data-dir $data total --json
-          if ($LASTEXITCODE) { throw 'CLI total failed.' }
-          $null = ($totals -join "`n") | ConvertFrom-Json
-
-          $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
-          $listener.Start()
-          try { $port = $listener.LocalEndpoint.Port } finally { $listener.Stop() }
-          $uri = "http://127.0.0.1:$port"
-          $log = Join-Path $work 'dashboard.txt'
-          $errorLog = Join-Path $work 'dashboard-error.txt'
-          $process = Start-Process -FilePath $exe -ArgumentList "--data-dir `"$data`" dashboard --port $port --no-open" -PassThru -RedirectStandardOutput $log -RedirectStandardError $errorLog
-          try {
-            $page = $null
-            for ($attempt = 0; $attempt -lt 40 -and !$process.HasExited -and !$page; $attempt++) {
-              try { $page = Invoke-WebRequest "$uri/" -TimeoutSec 2 } catch [Net.Http.HttpRequestException] { Start-Sleep -Milliseconds 250 }
-            }
-            if (!$page -or $page.Content -notmatch 'OctetLedger') { throw "Packaged dashboard failed. $(Get-Content $errorLog -Raw)" }
-            $api = Invoke-WebRequest "$uri/api/data" -TimeoutSec 15
-            $null = $api.Content | ConvertFrom-Json
-            @{ archive = $archive.Name; bytes = $archive.Length; sha256 = $sha; machine = '0xAA64'; osArchitecture = $architecture; processArchitecture = 'Arm64'; runtime = '10.0.16'; dashboard = $page.StatusCode; dashboardApi = $api.StatusCode } |
-              ConvertTo-Json | Set-Content "$env:EVIDENCE/package.json"
-          } finally {
-            if (!$process.HasExited) { $process.Kill(); $null = $process.WaitForExit(5000) }
-            $process.Dispose()
-          }
+          $sha | Set-Content "$env:EVIDENCE/package-sha256.txt"
 
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-
-      - name: Run Release suite on native ARM64
-        shell: pwsh
-        run: |
-          $info = (dotnet --info) -join "`n"
-          if ($LASTEXITCODE -or $info -notmatch 'Architecture:\s*arm64\b') { throw 'Expected a native ARM64 .NET SDK.' }
-          $info | Set-Content "$env:EVIDENCE/dotnet-info.txt"
-          dotnet test --configuration Release --nologo --results-directory $env:EVIDENCE --logger 'trx;LogFileName=release-win-arm64.trx'
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Prepare the existing lifecycle fixture and disable WSH for the runner profile
         id: fixture
@@ -118,6 +59,8 @@ jobs:
           $probeOutput = & cscript.exe //nologo $probe 2>&1
           $probeOutput -join "`n" | Set-Content "$env:EVIDENCE/wsh-probe.txt"
           if ($probeOutput -contains 'VBScript available') { throw 'WSH is still active on the runner.' }
+          # cscript returns a nonzero exit status when deliberately blocked.
+          exit 0
 
       - name: Qualify the exact ZIP using the existing lifecycle procedure
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
