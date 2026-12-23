@@ -12,12 +12,14 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$PackagePath,
 
-    [string]$EvidencePath
+    [string]$EvidencePath,
+
+    [string]$RollbackFixtureExecutable
 )
 
 $ErrorActionPreference = 'Stop'
 $evidence = [ordered]@{
-    scenario = 'install-update-stop-crash-launcher-death-stall-rollback-uninstall'
+    scenario = 'install-update-stop-crash-stall-rollback-uninstall'
     status = 'running'
     startedUtc = [DateTimeOffset]::UtcNow.ToString('O')
     architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
@@ -80,7 +82,7 @@ function Assert-NoCollectorRegistration([string]$Operation) {
 }
 function Test-CandidateFailure([string]$Operation, [string]$Mode, [scriptblock]$Action, [string]$ExpectedHash) {
     $pidFile = Join-Path $testRoot 'candidate.pid'
-    $launcher = Join-Path $testDataDirectory 'collector.vbs'
+    $launcher = Join-Path $testDataDirectory 'collector-launcher.exe'
     $launcherHash = Get-Sha256Hex $launcher
     Remove-Item -LiteralPath $pidFile -ErrorAction SilentlyContinue
     $env:OCTETLEDGER_VALIDATION_MODE = $Mode
@@ -198,6 +200,19 @@ try {
     }
     if (-not (Test-Path -LiteralPath $readyPath)) { throw 'The initial collector did not record a successful collection.' }
     Record-Step 'fresh-install-and-first-successful-collection'
+    $task = Get-ScheduledTask -TaskName $watchdogTaskName
+    $action = $task.Actions[0]
+    if ($action.Execute -ne (Join-Path $testDataDirectory 'collector-launcher.exe') -or
+        $action.Arguments -notlike "*$installedExecutable*" -or
+        $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or
+        !($task.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' })) {
+        throw "Unexpected task registration: $($action.Execute) $($action.Arguments); $($task.Principal.LogonType)/$($task.Principal.RunLevel)."
+    }
+    $startup = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
+    if ($startup.PSObject.Properties[$startupValueName] -or @(Get-ChildItem $testDataDirectory -Filter '*.vbs').Count) {
+        throw 'The new installation created legacy startup resources.'
+    }
+    Record-Step 'native-per-user-logon-and-watchdog-registration'
     $readyBeforeStop = Get-Content -LiteralPath $readyPath -Raw
     & $installedExecutable collector stop
     $stopped = & $installedExecutable collector status 2>&1
@@ -221,6 +236,13 @@ try {
     Record-Step 'deliberate-stop-survives-independent-watchdog'
     & $installedExecutable collector start
     if ($LASTEXITCODE -ne 0) { throw 'Collector did not restart.' }
+    $duplicate = Start-Process -FilePath $installedExecutable -ArgumentList 'monitor --quiet --background' -WindowStyle Hidden -PassThru
+    try {
+        if (!$duplicate.WaitForExit(5000)) { $duplicate.Kill(); throw 'A second background collector did not exit.' }
+        if ($duplicate.ExitCode -ne 3) { throw 'A second background collector did not reject the occupied data-directory lock.' }
+    }
+    finally { $duplicate.Dispose() }
+    Record-Step 'only-one-background-collector-per-data-directory'
 
     # Give the update a distinct hash while retaining a working Windows executable.
     $knownGoodHash = Get-Sha256Hex $installedExecutable
@@ -263,10 +285,15 @@ try {
         default { throw 'Lifecycle rollback fixture requires native Windows x64 or ARM64.' }
     }
     $candidateDirectory = Join-Path $testRoot 'incompatible-rollback'
-    & dotnet publish (Join-Path $PSScriptRoot 'validation-rollback/OctetLedger.RollbackCandidate.csproj') `
-        --configuration Release --runtime $fixtureRuntime --self-contained true `
-        -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true --artifacts-path (Join-Path $testRoot 'build') --output $candidateDirectory --nologo
-    if ($LASTEXITCODE -ne 0) { throw 'Unable to build the real incompatible rollback fixture; .NET 10 SDK is required.' }
+    if ($RollbackFixtureExecutable) {
+        New-Item -ItemType Directory -Path $candidateDirectory | Out-Null
+        Copy-Item -LiteralPath $RollbackFixtureExecutable -Destination (Join-Path $candidateDirectory 'OctetLedger.RollbackCandidate.exe')
+    } else {
+        & dotnet publish (Join-Path $PSScriptRoot 'validation-rollback/OctetLedger.RollbackCandidate.csproj') `
+            --configuration Release --runtime $fixtureRuntime --self-contained true `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true --artifacts-path (Join-Path $testRoot 'build') --output $candidateDirectory --nologo
+        if ($LASTEXITCODE -ne 0) { throw 'Unable to build the real incompatible rollback fixture; .NET 10 SDK is required.' }
+    }
     $candidateExecutable = Join-Path $candidateDirectory 'OctetLedger.RollbackCandidate.exe'
     & $candidateExecutable database seed (Join-Path $testDataDirectory 'octetledger.db')
     if ($LASTEXITCODE -ne 0) { throw 'Unable to seed persistent statistics for update validation.' }
@@ -374,43 +401,30 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Collector did not restart after update rollback.' }
     Record-Step 'post-replacement-failure-restores-working-version'
 
-    # Simulate an abrupt collector crash and require the launcher to restart it.
+    # Simulate an abrupt collector crash and wait for the independent scheduled watchdog.
     $collector = Get-CimInstance Win32_Process -Filter "Name='octetledger.exe'" |
         Where-Object { $_.ExecutablePath -eq $installedExecutable -and $_.CommandLine -match '--background' } |
         Select-Object -First 1
     if ($null -eq $collector) { throw 'Background collector process was not found.' }
     Stop-Process -Id $collector.ProcessId -Force
-    $restarted = $false
-    for ($attempt = 0; $attempt -lt 40; $attempt++) {
-        Start-Sleep -Milliseconds 500
-        $status = & $installedExecutable collector status 2>&1
-        if (($status -join "`n") -match 'Running|first collection pending') { $restarted = $true; break }
-    }
-    if (-not $restarted) { throw 'Launcher did not restart the collector after an abrupt stop.' }
-    Record-Step 'worker-crash-recovery'
-
-    # Kill both the worker and its local launcher: the independent scheduled watchdog must recover them.
-    $launchers = @(Get-CimInstance Win32_Process -Filter "Name='wscript.exe'" |
-        Where-Object { $_.CommandLine -like "*$(Join-Path $testDataDirectory 'collector.vbs')*" })
-    $workers = @(Get-CimInstance Win32_Process -Filter "Name='octetledger.exe'" |
-        Where-Object { $_.ExecutablePath -eq $installedExecutable -and $_.CommandLine -match '--background' })
-    if ($launchers.Count -eq 0 -or $workers.Count -eq 0) { throw 'The isolated collector and launcher were not both running.' }
-    foreach ($launcher in $launchers) { Stop-Process -Id $launcher.ProcessId -Force -ErrorAction SilentlyContinue }
-    foreach ($worker in $workers) { Stop-Process -Id $worker.ProcessId -Force -ErrorAction SilentlyContinue }
     $recovered = $false
     $recoveryTimer = [System.Diagnostics.Stopwatch]::StartNew()
     while ($recoveryTimer.Elapsed.TotalSeconds -lt 95) {
         Start-Sleep -Milliseconds 500
-        $status = & $installedExecutable collector status 2>&1
-        if (($status -join "`n") -match 'Collector: Running') { $recovered = $true; break }
+        $identity = (Get-Content -LiteralPath (Join-Path $testDataDirectory 'collector.pid') -Raw -ErrorAction SilentlyContinue) -split '\|'
+        if ($identity.Count -gt 1 -and [int]$identity[0] -ne $collector.ProcessId) {
+            $status = & $installedExecutable collector status 2>&1
+            if (($status -join "`n") -match 'Collector: Running') { $recovered = $true; break }
+        }
     }
     if (-not $recovered) {
         $taskDetails = (& schtasks.exe /Query /TN $watchdogTaskName /V /FO LIST 2>&1) -join "`n"
         $collectorLog = (Get-Content -LiteralPath (Join-Path $testDataDirectory 'collector.log') -ErrorAction SilentlyContinue) -join "`n"
         $deliberatelyStopped = Test-Path -LiteralPath (Join-Path $testDataDirectory 'collector.stop')
-        throw "The independent watchdog did not recover the worker after its launcher was killed. Stop marker: $deliberatelyStopped`n$taskDetails`n$collectorLog"
+        throw "The independent watchdog did not recover the worker after a crash. Stop marker: $deliberatelyStopped`n$taskDetails`n$collectorLog"
     }
-    Record-Step 'worker-and-launcher-death-independent-watchdog-recovery'
+    $evidence.crashRecoverySeconds = $recoveryTimer.Elapsed.TotalSeconds
+    Record-Step 'worker-crash-independent-watchdog-recovery'
 
     # A live but stalled worker must be replaced after successful collection becomes stale.
     if (-not ('OctetLedgerLifecycleNative' -as [type])) {
@@ -453,7 +467,7 @@ public static class OctetLedgerLifecycleNative {
         }
     }
     if (-not $recoveredFromStall) { throw 'The watchdog did not replace the stalled worker and resume successful collection.' }
-    Write-Host 'Verified recovery after worker crash, worker-plus-launcher crash, and a suspended worker.'
+    Write-Host 'Verified independent watchdog recovery after worker crash and suspension.'
     Record-Step 'stalled-live-worker-replaced-and-collection-resumed'
 
     & $uninstallScript
@@ -463,8 +477,8 @@ public static class OctetLedgerLifecycleNative {
     do {
         $remainingWorkers = @(Get-CimInstance Win32_Process -Filter "Name='octetledger.exe'" |
             Where-Object { $_.ExecutablePath -eq $installedExecutable })
-        $remainingLaunchers = @(Get-CimInstance Win32_Process -Filter "Name='wscript.exe'" |
-            Where-Object { $_.CommandLine -like "*$(Join-Path $testDataDirectory 'collector.vbs')*" })
+        $remainingLaunchers = @(Get-CimInstance Win32_Process -Filter "Name='collector-launcher.exe'" |
+            Where-Object { $_.ExecutablePath -eq (Join-Path $testDataDirectory 'collector-launcher.exe') })
         if ($remainingWorkers.Count -eq 0 -and $remainingLaunchers.Count -eq 0) { break }
         Start-Sleep -Milliseconds 200
     } while ($uninstallTimer.Elapsed.TotalSeconds -lt 10)
@@ -472,6 +486,7 @@ public static class OctetLedgerLifecycleNative {
         throw 'Uninstall retained an isolated collector or launcher process.'
     }
     Assert-NoCollectorRegistration 'Uninstall'
+    if (Test-Path (Join-Path $testDataDirectory 'collector-launcher.exe')) { throw 'Uninstall retained the native launcher.' }
     if (-not (Test-Path -LiteralPath (Join-Path $testDataDirectory 'octetledger.db'))) {
         throw 'Uninstall did not preserve collected statistics.'
     }
@@ -533,11 +548,9 @@ finally {
         Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name $startupValueName -ErrorAction SilentlyContinue
     }
     # Kill only fixture-owned processes, including a suspended worker after a failed assertion.
-    Get-CimInstance Win32_Process -Filter "Name='octetledger.exe' OR Name='wscript.exe'" |
-        Where-Object {
-            ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($testRoot + '\', [StringComparison]::OrdinalIgnoreCase)) -or
-            ($_.Name -eq 'wscript.exe' -and $_.CommandLine -like "*$testRoot*")
-        } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Get-CimInstance Win32_Process -Filter "Name='octetledger.exe' OR Name='collector-launcher.exe'" |
+        Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($testRoot + '\', [StringComparison]::OrdinalIgnoreCase) } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     $env:LOCALAPPDATA = $originalLocalAppData
     $env:OCTETLEDGER_TEST_FAIL_AFTER_REPLACEMENT = $originalFailureInjection
     $env:OCTETLEDGER_VALIDATION_MODE = $originalValidationMode

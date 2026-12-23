@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.0
+
+- Automatic collection uses a native hidden launcher and a least-privilege per-user logon task. Installation migrates the previous startup entries and preserves statistics and settings.
+- The portable WinGet command can migrate an existing collector registration through the default WinGet link.
+- The collector waits for Windows file notifications between samples so that deliberate stop requests do not require one-second polling.
+- Self-contained builds embed .NET 10.0.16 and use Microsoft.Data.Sqlite 10.0.16. Release ZIPs use standard Deflate at the smallest-size compression level when supported by the packaging runtime.
+
 ## 0.11.1
 
 ### Collector registration for portable package managers

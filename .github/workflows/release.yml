@@ -17,7 +17,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.0.x
+          global-json-file: global.json
 
       - name: Verify tag matches project version
         shell: pwsh
@@ -64,7 +64,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.0.x
+          global-json-file: global.json
 
       - name: Validate signing configuration
         shell: pwsh
@@ -79,6 +79,8 @@ jobs:
           }
 
       - name: Publish Windows executable
+        env:
+          SignCollectorLauncher: ${{ env.SIGNING_CERTIFICATE_BASE64 != '' && env.SIGNING_CERTIFICATE_PASSWORD != '' }}
         run: >-
           dotnet publish src/OctetLedger.Cli/OctetLedger.Cli.csproj
           --configuration Release
@@ -92,22 +94,7 @@ jobs:
       - name: Sign executable when release certificate is configured
         if: ${{ env.SIGNING_CERTIFICATE_BASE64 != '' && env.SIGNING_CERTIFICATE_PASSWORD != '' }}
         shell: pwsh
-        run: |
-          $certificatePath = Join-Path $env:RUNNER_TEMP 'octetledger-signing.pfx'
-          try {
-            [IO.File]::WriteAllBytes($certificatePath, [Convert]::FromBase64String($env:SIGNING_CERTIFICATE_BASE64))
-            $signTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
-              Sort-Object FullName -Descending | Select-Object -First 1
-            if ($null -eq $signTool) { throw 'signtool.exe was not found.' }
-            & $signTool.FullName sign /fd SHA256 /f $certificatePath /p $env:SIGNING_CERTIFICATE_PASSWORD `
-              /tr https://timestamp.digicert.com /td SHA256 "artifacts/${{ matrix.runtime }}/octetledger.exe"
-            if ($LASTEXITCODE -ne 0) { throw "signtool sign failed with exit code $LASTEXITCODE." }
-            & $signTool.FullName verify /pa /v "artifacts/${{ matrix.runtime }}/octetledger.exe"
-            if ($LASTEXITCODE -ne 0) { throw "signtool verify failed with exit code $LASTEXITCODE." }
-          }
-          finally {
-            Remove-Item -LiteralPath $certificatePath -Force -ErrorAction SilentlyContinue
-          }
+        run: .\scripts\sign-release.ps1 "artifacts/${{ matrix.runtime }}/octetledger.exe"
 
       - name: Require native runner architecture
         shell: pwsh

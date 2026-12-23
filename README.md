@@ -45,8 +45,9 @@ The first sample establishes a baseline; recorded traffic appears after the next
 
 Download the x64 or ARM64 ZIP from GitHub Releases, extract it, and run `install.cmd`. The installer
 needs no administrator privileges, adds `octetledger` to the user PATH, and starts an invisible
-collector every 60 seconds. A hidden per-user Windows scheduled task checks the collector every minute
-and at logon. Automatic background collection requires Windows Script Host with VBScript enabled.
+collector every 60 seconds. A per-user Windows scheduled task starts collection at logon and checks
+the collector every minute. It runs with the signed-in user's privileges and starts the collector
+without a terminal window. The ZIP installer migrates existing collector registrations.
 Each ZIP has a matching `.sha256` file. Compare its first field with the output of
 `Get-FileHash -Algorithm SHA256 <zip-path>` before extracting.
 
@@ -55,8 +56,7 @@ After validating the executable, installation and rollback remove the Internet-o
 the installed `octetledger.exe`. The downloaded files keep their marks, and Windows security
 policies still apply.
 
-WinGet is updated separately from GitHub Releases. Use the GitHub ZIP for 0.11.0 until WinGet lists
-that version. The existing WinGet package is available with:
+WinGet is updated separately from GitHub Releases. The WinGet package is available with:
 
 ```powershell
 winget install --id RomanCuisset.OctetLedger --exact
@@ -68,6 +68,12 @@ For a WinGet portable installation, start background collection once with:
 ```powershell
 octetledger collector install
 ```
+
+A WinGet portable upgrade replaces the executable. With the default WinGet alias, the first CLI
+command that uses OctetLedger data, or `octetledger collector status`, migrates an existing 0.11.1
+collector registration and preserves a deliberate stop. Use `octetledger collector install` to
+start collection explicitly after the upgrade or when using a custom WinGet link location.
+Run `octetledger collector uninstall` before removing the portable package with WinGet.
 
 Collector registration preserves the Windows download zone mark. If Windows blocks the background
 launch, compare the reported executable with the one in the official ZIP after checking the ZIP’s
@@ -178,7 +184,7 @@ while the last success is still recent. The status includes consecutive errors a
 log. Process control records the PID, process start time, and executable path, so another
 `octetledger` command cannot be stopped as if it were the collector.
 
-The watchdog restarts a missing collector, recreates a missing launcher, and replaces a worker that
+The watchdog restarts a missing collector at its next minute check and replaces a worker that
 has not completed a successful collection for more than three minutes. A newly started worker gets
 the same three-minute startup grace period. The exclusive collector lock is released by Windows even
 after a forced process termination and is scoped to the data directory. `collector stop` persists
@@ -242,7 +248,7 @@ settings directory for portable use.
 Portable data directories deliberately do not control the registered per-user collector: use
 explicit `collect` calls or keep `monitor` running with the same `--data-dir`.
 On Windows, the default data root honors a nonempty `LOCALAPPDATA` environment variable; registered
-launcher and watchdog scripts retain the root used at installation. Settings updates are serialized
+collector task retains the root used at installation. Settings updates are serialized
 and written atomically so concurrent commands do not overwrite unrelated preferences.
 An existing malformed settings file is reported as an error and is never silently replaced with
 default preferences by a settings mutation.
@@ -314,7 +320,9 @@ covers migrations.
 
 ## Build from source
 
-The project targets .NET 10:
+The project targets .NET 10. Use the SDK in `global.json`. Publishing the self-contained Windows CLI
+also builds a small native launcher with the Visual C++ build tools and Windows SDK for the target
+architecture. On a cross-build machine, `OCTETLEDGER_CLANG` can point to `clang.exe` from LLVM-MinGW.
 
 ```powershell
 dotnet restore
@@ -336,7 +344,7 @@ rollback, and uninstallation on native GitHub-hosted runners for both architectu
 Release signing is enabled automatically when the repository secrets
 `WINDOWS_SIGNING_CERTIFICATE_BASE64` and `WINDOWS_SIGNING_CERTIFICATE_PASSWORD` contain a real
 code-signing certificate and password. Configuration is rejected when only one secret exists. The
-workflow signs, timestamps over HTTPS, and verifies each executable before packaging, and always
+workflow signs, timestamps over HTTPS, and verifies the embedded launcher and each executable before packaging, and always
 removes the temporary certificate. Without those secrets, releases remain explicitly unsigned.
 
 ## Code signing policy
