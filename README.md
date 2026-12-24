@@ -5,11 +5,12 @@
 [![Downloads](https://img.shields.io/github/downloads/Roman-Cuisset/octet-ledger/total?style=flat)](https://github.com/Roman-Cuisset/octet-ledger/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**A privacy-first vnStat-style bandwidth monitor for Windows.**
+**A privacy-first, cross-platform vnStat-style bandwidth monitor for Windows, Linux, and macOS.**
 
 OctetLedger keeps a local history of upload and download usage without capturing packets. It reads
-Windows interface counters, stores only counter differences in SQLite, and turns them into useful
-hourly, daily, monthly, budget, comparison, and dashboard views.
+native OS interface counters, stores only counter differences in SQLite, and turns them into useful
+hourly, daily, monthly, budget, comparison, and dashboard views. Its shared, versioned engine
+(`OctetLedger.Core`, MIT license) supports x64 and ARM64 across all three operating systems.
 
 ## Why OctetLedger?
 
@@ -18,7 +19,8 @@ hourly, daily, monthly, budget, comparison, and dashboard views.
 | Privacy | No sites, IP addresses, or packet contents recorded |
 | Setup | Per-user installation; no service account and no Administrator rights |
 | Overhead | One counter sample per minute; no continuous packet capture |
-| Ownership | Offline-first SQLite database under your Windows profile |
+| Ownership | Offline-first SQLite database under your user profile (Windows, Linux XDG, macOS Application Support) |
+| Engines | Native Windows IP Helper (`GetIPStatistics`), Linux `rtnetlink` (`IFLA_STATS64`), macOS `getifaddrs` + `sysctl` `IFMIB_IFDATA` |
 | Reporting | CLI, JSON, CSV, budgets, comparisons, and a local dashboard |
 | Recovery | Integrity checks, automatic backups, safe updates, and rollback |
 
@@ -80,6 +82,26 @@ Run `octetledger collector uninstall` before removing the portable package with 
 Collector registration preserves the Windows download zone mark. If Windows blocks the background
 launch, compare the reported executable with the one in the official ZIP after checking the ZIP’s
 published SHA-256. Use Windows’ approval for that file if offered, or contact your administrator.
+
+### Linux and macOS (`.tar.gz`)
+
+Self-contained single-file archives (including .NET 10.0.16) are published for `linux-x64`,
+`linux-arm64`, `osx-x64`, and `osx-arm64` with matching `.sha256` files. Executable permissions
+(`0755`) are preserved on extraction. No root/sudo privileges are required for ordinary collection.
+
+- **Linux**: `systemd --user` unit (`~/.config/systemd/user/octetledger-collector.service`) via `octetledger collector install`, data under `$XDG_DATA_HOME/OctetLedger` (default `~/.local/share/OctetLedger`).
+- **macOS**: `launchd` user LaunchAgent (`~/Library/LaunchAgents/io.github.romancuisset.octetledger.collector.plist`) via `octetledger collector install`, data under `~/Library/Application Support/OctetLedger`.
+- **Manual updates**: `octetledger update check` is supported on all platforms; automatic in-place `update install` and `rollback` are currently Windows-only and refused cleanly on Unix.
+
+See [docs/unix-install.md](docs/unix-install.md) for complete verification, installation, upgrade, and uninstall steps.
+
+### Shared Engine (`OctetLedger.Core`)
+
+`OctetLedger.Core` (MIT license) is packaged alongside each release as `OctetLedger.Core.<version>.nupkg`
+(single dependency: `Microsoft.Data.Sqlite` 10.0.16, SQLite schema v6 unchanged from v0.12.0). Downstream
+applications (including GPL-3.0 projects such as Octelyo) can consume an exact version via a pinned Git
+submodule or the local `.nupkg` while keeping `LICENSE` and copyright notices intact. See
+[docs/architecture-v0.13.0.md](docs/architecture-v0.13.0.md).
 
 ## How to read the numbers
 
@@ -339,9 +361,12 @@ Dashboard security and chart tests run in a headless browser. They look for Goog
 Microsoft Edge in the standard Windows installation directories. Set `OCTETLEDGER_TEST_BROWSER`
 to select another Chromium-based executable.
 
-Releases contain self-contained single-file executables for Windows x64 and ARM64. CI runs the test
-suite and exercises installation, update, rejection of a bad update, collector crash recovery,
-rollback, and uninstallation on native GitHub-hosted runners for both architectures.
+Releases contain self-contained single-file packages for Windows (`win-x64`, `win-arm64` `.zip`),
+Linux (`linux-x64`, `linux-arm64` `.tar.gz`), and macOS (`osx-x64`, `osx-arm64` `.tar.gz`), plus the
+`OctetLedger.Core` NuGet package. CI runs the test suite on native GitHub-hosted runners for all six
+architectures (macOS verified on macOS 15.8.3 Intel and Apple Silicon; Linux verified on Ubuntu x64
+and ARM64 runners and WSL2 Linux 6.6; Windows verified across full 23-step installation lifecycles on
+both x64 and ARM64).
 
 Release signing is enabled automatically when the repository secrets
 `WINDOWS_SIGNING_CERTIFICATE_BASE64` and `WINDOWS_SIGNING_CERTIFICATE_PASSWORD` contain a real
@@ -355,7 +380,9 @@ OctetLedger releases are currently **unsigned**. The application for free code s
 [SignPath Foundation](https://signpath.org) was not accepted because the project is not yet
 sufficiently well known. No code-signing certificate has been obtained through that program.
 
-Windows may display SmartScreen warnings when downloading or running the unsigned executables.
+Windows may display SmartScreen warnings when downloading or running unsigned executables, and
+macOS Gatekeeper may warn on unsigned binaries downloaded from a browser. Verify the published
+SHA-256 checksum before running any release archive; do not disable system security protections.
 
 This program will not transfer information to other networked systems unless specifically requested
 by the user or the person installing or operating it.

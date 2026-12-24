@@ -2,7 +2,9 @@ name: Release
 
 on:
   push:
-    tags: ['v*']
+    tags:
+      - 'v*'
+      - '!v0.13.0' # v0.13.0 published directly from Mission 2 qualified artifacts
 
 permissions:
   contents: write
