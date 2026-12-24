@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.13.0
+
+### Cross-platform common engine (`OctetLedger.Core`)
+
+- Add cross-platform contracts (`INetworkInterfaceProvider`, `NetworkInterfaceSample`, `NetworkCounterWidth`, `NetworkCounterReliability`, `NetworkInterfaceClassification`, `MeasurementBoundaryRole`).
+- Preserve 100% of v0.12.0 public APIs and SQLite schema v6 (`application_id = OLDG`) with zero breaking changes.
+- Add NuGet packaging metadata to `OctetLedger.Core` (`0.13.0`, MIT license, `LICENSE` and `README.md` embedded, sole dependency `Microsoft.Data.Sqlite` 10.0.16) for reproducible consumption by downstream projects such as Octelyo.
+- Add `IApplicationTrafficProvider` and related capability/identity contracts (`ProcessIdentity` combining PID + start time, explicit `Unavailable`/`UnsupportedPlatform` states never conflated with zero bytes). No new Windows ETW implementation added.
+
+### Native Linux & macOS network engines
+
+- **Linux** (`Platform/LinuxNetworkInterfaceProvider.cs`): native `rtnetlink` (`NETLINK_ROUTE` / `RTM_GETLINK` / `IFLA_STATS64`, `IFLA_LINKINFO`/`IFLA_INFO_KIND`, `IFLA_OPERSTATE`, `IFLA_LINK`, `IFLA_MASTER`) with lightweight `/sys/class/net` metadata and `/proc/net/dev` fallback. Zero external commands and no root privileges required for global counters.
+- **macOS** (`Platform/MacOsNetworkInterfaceProvider.cs`): `getifaddrs` (`AF_LINK`) enumeration and `sysctl` `IFMIB_IFDATA` counters with strict ABI size validation (180 bytes `if_data64`, 148 bytes legacy `if_data`), avoiding `NET_RT_IFLIST2` truncation issues (`rdar://106029568`). Verified against macOS 15.8.3 SDK headers on both Intel (`x64`) and Apple Silicon (`arm64`).
+- **Windows** (`Platform/WindowsNetworkInterfaceProvider.cs`): v0.12.0 `GetIPStatistics()` engine, native launcher, `Zone.Identifier` handling, CLI, dashboard, and updater preserved intact.
+
+### Classification, VPN deduplication & accounting
+
+- Centralize interface classification in `NetworkInterfaceClassifier` (Windows driver markers, Linux `IFLA_INFO_KIND`, Unix alphanumeric prefixes such as `tailscale0`, `wg0`, `tun0`, `tap0`, `utun*`, `docker0`, `veth*`, `br-*`, `virbr0`, `bond0`, VLAN `*.N`, `lo*`, `awdl*`, `llw*`, `anpi*`, `ap*`).
+- Fix the Unix alphanumeric prefix boundary limitation identified during Octelyo's audit while keeping renamed Windows hardware adapters classified as physical via driver description.
+- Add `CounterDeltaCalculator` for 64-bit deltas, conservative resets (never negative deltas), opt-in rate-bounded 32-bit wraparound, ID-reuse detection (`SystemIndex`/`LinkKind`), long-interval gaps without fabricated distribution, and monotonic rate calculation.
+
+### Platform services & cross-platform CLI
+
+- Support XDG paths on Linux (`$XDG_DATA_HOME/OctetLedger` / `~/.local/share/OctetLedger`) and `~/Library/Application Support/OctetLedger` on macOS while keeping `%LOCALAPPDATA%\OctetLedger` unchanged on Windows.
+- Replace Windows-only `Local\` mutexes on Unix with exclusive file locks (`FileShare.None` without `DeleteOnClose`).
+- Harden SQLite restore locking on Unix (`FileShare.None` and wrapping `SqliteException` during WAL recovery into `IOException`).
+- Add user-level `systemd --user` (Linux) and `launchd` LaunchAgent (macOS) collector integration with explicit fallback messages when user service sessions are unavailable.
+- Guard `apps monitor` and automatic in-place `update install`/`rollback` on Linux/macOS with explicit refusal messages; keep `update check` supported on all 6 RIDs.
+- Package Unix releases as `.tar.gz` preserving `0755` executable bits with `docs/unix-install.md` bundled as `INSTALL.md`.
+
+### Qualification
+
+- Qualified natively on all 6 GitHub Actions runners (`win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`) with SDK `10.0.405`: zero test failures across every executed suite (285/285 Windows x64 & ARM64, 283/283 Linux x64 & macOS Intel/Apple Silicon, 256/256 Linux ARM64 non-browser), 23/23 Windows lifecycle steps on x64 and ARM64, and `OctetLedger.Core.0.13.0.nupkg` isolated consumption verified.
+
 ## 0.12.0
 
 ### Collector architecture & VBScript removal

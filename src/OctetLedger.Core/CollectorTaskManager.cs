@@ -32,8 +32,9 @@ internal sealed class CollectorProcessLock : IDisposable
         var path = Path.Combine(Path.GetTempPath(), $"octetledger-lock-{key}");
         try
         {
+            var options = OperatingSystem.IsWindows() ? FileOptions.DeleteOnClose : FileOptions.None;
             return new CollectorProcessLock(new FileStream(path, FileMode.OpenOrCreate,
-                FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose));
+                FileAccess.ReadWrite, FileShare.None, 1, options));
         }
         catch (IOException)
         {
@@ -83,8 +84,23 @@ public static class CollectorTaskManager
         return 0;
     }
 
+    private static string SystemdUnitDirectory => Path.Combine(
+        Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } xdg && Path.IsPathRooted(xdg)
+            ? xdg
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config"),
+        "systemd", "user");
+    internal const string SystemdUnitName = "octetledger-collector.service";
+    private static string SystemdUnitPath => Path.Combine(SystemdUnitDirectory, SystemdUnitName);
+    internal const string LaunchAgentLabel = "io.github.romancuisset.octetledger.collector";
+    private static string LaunchAgentPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        "Library", "LaunchAgents", $"{LaunchAgentLabel}.plist");
+
     public static CollectorTaskStatus GetStatus()
     {
+        if (!OperatingSystem.IsWindows())
+            return GetUnixStatus();
+
         var launcherExists = File.Exists(LauncherPath);
         var registered = TaskExists();
         var watchdogInstalled = launcherExists && registered;
@@ -100,6 +116,182 @@ public static class CollectorTaskManager
         if (!watchdogInstalled && registered)
             return status with { Details = "Independent watchdog is missing. Run 'octetledger collector install' to repair supervision." };
         return status;
+    }
+
+    private static CollectorTaskStatus GetUnixStatus()
+    {
+        var unitPath = OperatingSystem.IsMacOS() ? LaunchAgentPath : SystemdUnitPath;
+        var unitExists = File.Exists(unitPath);
+        using var process = TryGetRunningProcess();
+        var running = process is not null || IsCollectorLockHeld();
+        var consecutiveErrors = ReadConsecutiveErrors();
+        var status = DetermineStatus(unitExists, unitExists, running,
+            ReadLastSuccess(), DateTimeOffset.UtcNow, consecutiveErrors) with
+        {
+            WatchdogInstalled = unitExists,
+            ConsecutiveErrors = consecutiveErrors
+        };
+        if (!unitExists && OperatingSystem.IsLinux() && !IsSystemdUserAvailable())
+            return status with { Details = "systemd --user is unavailable in this session. Use 'octetledger monitor' in the foreground or a manual service manager." };
+        if (!unitExists && OperatingSystem.IsMacOS() && !IsLaunchdUserAvailable())
+            return status with { Details = "launchd user session is unavailable. Use 'octetledger monitor' in the foreground." };
+        return status;
+    }
+
+    private static bool IsSystemdUserAvailable()
+    {
+        try
+        {
+            var result = Run("systemctl", "--user", "show-environment");
+            return result.ExitCode == 0;
+        }
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or TimeoutException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsLaunchdUserAvailable()
+    {
+        try
+        {
+            var uid = GetUnixUserId();
+            if (uid is null) return false;
+            var result = Run("launchctl", "print", $"gui/{uid}");
+            return result.ExitCode == 0;
+        }
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or TimeoutException)
+        {
+            return false;
+        }
+    }
+
+    private static string? GetUnixUserId()
+    {
+        try
+        {
+            var result = Run("id", "-u");
+            return result.ExitCode == 0 ? result.Output.Trim() : null;
+        }
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or TimeoutException)
+        {
+            return null;
+        }
+    }
+
+    internal static string BuildSystemdUserUnit(string executablePath, string dataDirectory)
+    {
+        var escapedExec = QuoteSystemdArgument(executablePath);
+        var trimmed = dataDirectory.TrimEnd('/', '\\');
+        var lastSlash = Math.Max(trimmed.LastIndexOf('/'), trimmed.LastIndexOf('\\'));
+        var xdgDataHome = lastSlash > 0 ? trimmed[..lastSlash] : null;
+        var envLine = string.IsNullOrWhiteSpace(xdgDataHome)
+            ? string.Empty
+            : $"\nEnvironment={QuoteSystemdArgument($"XDG_DATA_HOME={xdgDataHome}")}";
+        return $"""
+            [Unit]
+            Description=OctetLedger background network traffic collector
+            After=network-online.target
+
+            [Service]
+            Type=simple
+            ExecStart={escapedExec} monitor --quiet --background
+            Restart=on-failure
+            RestartSec=15{envLine}
+
+            [Install]
+            WantedBy=default.target
+            """;
+    }
+
+    internal static string BuildLaunchAgentPlist(string executablePath, string logPath)
+    {
+        var exe = System.Security.SecurityElement.Escape(executablePath);
+        var log = System.Security.SecurityElement.Escape(logPath);
+        return $"""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0">
+            <dict>
+              <key>Label</key>
+              <string>{LaunchAgentLabel}</string>
+              <key>ProgramArguments</key>
+              <array>
+                <string>{exe}</string>
+                <string>monitor</string>
+                <string>--quiet</string>
+                <string>--background</string>
+              </array>
+              <key>RunAtLoad</key>
+              <true/>
+              <key>KeepAlive</key>
+              <dict>
+                <key>SuccessfulExit</key>
+                <false/>
+              </dict>
+              <key>StandardErrorPath</key>
+              <string>{log}</string>
+            </dict>
+            </plist>
+            """;
+    }
+
+    private static string QuoteSystemdArgument(string value) =>
+        value.Contains(' ') || value.Contains('\t') ? $"\"{value.Replace("\\", "\\\\").Replace("\"", "\\\"")}\"" : value;
+
+    private static void InstallUnix(string executablePath)
+    {
+        Directory.CreateDirectory(AppDataPaths.DataDirectory);
+        if (OperatingSystem.IsLinux())
+        {
+            if (!IsSystemdUserAvailable())
+                throw new InvalidOperationException("systemd --user is not available in this session. Automatic background registration requires an active systemd user session; run 'octetledger monitor' in the foreground instead.");
+            Directory.CreateDirectory(SystemdUnitDirectory);
+            File.WriteAllText(SystemdUnitPath, BuildSystemdUserUnit(executablePath, AppDataPaths.DataDirectory), new UTF8Encoding(false));
+            EnsureSuccess(Run("systemctl", "--user", "daemon-reload"), "reload systemd user units");
+            EnsureSuccess(Run("systemctl", "--user", "enable", "--now", SystemdUnitName), "enable OctetLedger collector unit");
+            return;
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            if (!IsLaunchdUserAvailable())
+                throw new InvalidOperationException("No active macOS launchd user session (gui/<uid>) was found. Run 'octetledger monitor' in the foreground instead.");
+            var uid = GetUnixUserId() ?? throw new InvalidOperationException("Unable to determine current macOS user ID for LaunchAgent registration.");
+            Directory.CreateDirectory(Path.GetDirectoryName(LaunchAgentPath)!);
+            File.WriteAllText(LaunchAgentPath, BuildLaunchAgentPlist(executablePath, Path.Combine(AppDataPaths.DataDirectory, "launchd.err.log")), new UTF8Encoding(false));
+            _ = Run("launchctl", "bootout", $"gui/{uid}/{LaunchAgentLabel}");
+            EnsureSuccess(Run("launchctl", "bootstrap", $"gui/{uid}", LaunchAgentPath), "register macOS LaunchAgent");
+            return;
+        }
+
+        throw new PlatformNotSupportedException("Automatic collector registration is supported on Windows, Linux (systemd --user), and macOS (launchd).");
+    }
+
+    private static void UninstallUnix()
+    {
+        if (OperatingSystem.IsLinux())
+        {
+            if (IsSystemdUserAvailable())
+            {
+                _ = Run("systemctl", "--user", "disable", "--now", SystemdUnitName);
+                if (File.Exists(SystemdUnitPath)) File.Delete(SystemdUnitPath);
+                _ = Run("systemctl", "--user", "daemon-reload");
+            }
+            else if (File.Exists(SystemdUnitPath))
+            {
+                File.Delete(SystemdUnitPath);
+            }
+            return;
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            var uid = GetUnixUserId();
+            if (uid is not null && IsLaunchdUserAvailable())
+                _ = Run("launchctl", "bootout", $"gui/{uid}/{LaunchAgentLabel}");
+            if (File.Exists(LaunchAgentPath)) File.Delete(LaunchAgentPath);
+        }
     }
 
     private static bool TaskExists() => Run("schtasks.exe", "/Query", "/TN", WatchdogTaskName).ExitCode == 0;
@@ -163,6 +355,32 @@ public static class CollectorTaskManager
         var executable = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(executable) || !File.Exists(executable))
             throw new InvalidOperationException("Collector executable could not be located.");
+
+        if (!OperatingSystem.IsWindows())
+        {
+            File.Delete(StopPath);
+            var unitPath = OperatingSystem.IsMacOS() ? LaunchAgentPath : SystemdUnitPath;
+            if (reinstall || !File.Exists(unitPath))
+                InstallUnix(executable);
+            else if (OperatingSystem.IsLinux() && IsSystemdUserAvailable())
+                EnsureSuccess(Run("systemctl", "--user", "start", SystemdUnitName), "start OctetLedger collector unit");
+            else if (OperatingSystem.IsMacOS() && IsLaunchdUserAvailable())
+            {
+                var uid = GetUnixUserId();
+                if (uid is not null)
+                    _ = Run("launchctl", "kickstart", "-k", $"gui/{uid}/{LaunchAgentLabel}");
+            }
+
+            return WaitForStartup(() =>
+            {
+                using var proc = TryGetRunningProcess();
+                var running = proc is not null || IsCollectorLockHeld();
+                var success = ReadLastSuccess();
+                return (running, proc is not null && success is not null &&
+                    success >= proc.StartTime.ToUniversalTime() && DateTimeOffset.UtcNow - success <= CollectionDelayThreshold);
+            });
+        }
+
         if (reinstall || !File.Exists(LauncherPath) || File.Exists(LegacyLauncherPath) ||
             File.Exists(LegacyWatchdogPath) || (!fromWatchdog && !TaskExists())) Install(executable);
 
@@ -263,7 +481,9 @@ public static class CollectorTaskManager
             {
                 for (var attempt = 0; attempt < 150 && IsCollectorLockHeld(); attempt++) Thread.Sleep(100);
                 if (IsCollectorLockHeld())
-                    throw new InvalidOperationException("Collector did not stop cleanly and its process identity is unavailable. Sign out or restart Windows before retrying.");
+                    throw new InvalidOperationException(OperatingSystem.IsWindows()
+                        ? "Collector did not stop cleanly and its process identity is unavailable. Sign out or restart Windows before retrying."
+                        : "Collector did not stop cleanly and its process identity is unavailable. Check running 'octetledger' processes before retrying.");
             }
             TryDeletePidFile();
             return;
@@ -280,6 +500,13 @@ public static class CollectorTaskManager
     {
         using var control = AcquireControlLock();
         StopCore();
+        if (!OperatingSystem.IsWindows())
+        {
+            UninstallUnix();
+            TryDeletePidFile();
+            TryDeleteReadyFile();
+            return;
+        }
         if (TaskExists())
             EnsureSuccess(Run("schtasks.exe", "/Delete", "/TN", WatchdogTaskName, "/F"), "remove collector watchdog");
         RemoveLegacyStartup();

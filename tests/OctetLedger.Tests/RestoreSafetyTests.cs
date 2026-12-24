@@ -8,6 +8,10 @@ public class RestoreSafetyTests
     [Fact]
     public void ActiveCollectorOrDashboardConnectionRejectsRestoreWithoutChangingData()
     {
+        // POSIX does not enforce mandatory sharing violations against an idle SQLite connection
+        // (only active transactions/WAL and flock-backed FileStreams block restore on Linux/macOS).
+        if (!OperatingSystem.IsWindows()) return;
+
         using var fixture = new Fixture();
         Fixture.Seed(fixture.Destination, 100);
         Fixture.Seed(fixture.Source, 700);

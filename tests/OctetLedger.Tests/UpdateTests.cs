@@ -21,10 +21,8 @@ public class UpdateTests
     [Fact]
     public async Task NewReleaseSelectsPackageForCurrentArchitecture()
     {
-        var runtime = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64
-            ? "win-arm64"
-            : "win-x64";
-        var package = $"OctetLedger-9.0.0-{runtime}.zip";
+        var runtime = UpdateChecker.ResolveRuntimeIdentifier() ?? "win-x64";
+        var package = UpdateChecker.ResolvePackageName(new Version(9, 0, 0), runtime);
         using var client = new HttpClient(new StubHandler($$"""
             {
               "tag_name": "v9.0.0",
@@ -157,14 +155,14 @@ public class UpdateTests
     [Fact]
     public async Task VersionProbeKillsNonExitingProcess()
     {
-        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell.exe")
-        {
-            ArgumentList = { "-NoProfile", "-Command", "Start-Sleep -Seconds 30" },
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        })!;
+        var startInfo = OperatingSystem.IsWindows()
+            ? new System.Diagnostics.ProcessStartInfo("powershell.exe") { ArgumentList = { "-NoProfile", "-Command", "Start-Sleep -Seconds 30" } }
+            : new System.Diagnostics.ProcessStartInfo("/bin/sh") { ArgumentList = { "-c", "sleep 30" } };
+        startInfo.UseShellExecute = false;
+        startInfo.RedirectStandardOutput = true;
+        startInfo.RedirectStandardError = true;
+        startInfo.CreateNoWindow = true;
+        using var process = System.Diagnostics.Process.Start(startInfo)!;
         await Assert.ThrowsAsync<TimeoutException>(() =>
             UpdateInstaller.ReadProcessOutputAsync(process, TimeSpan.FromMilliseconds(100)));
         Assert.True(process.HasExited);
@@ -200,14 +198,14 @@ public class UpdateTests
     [Fact]
     public async Task VersionProbeKillsProcessWhenCallerCancels()
     {
-        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell.exe")
-        {
-            ArgumentList = { "-NoProfile", "-Command", "Start-Sleep -Seconds 30" },
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        })!;
+        var startInfo = OperatingSystem.IsWindows()
+            ? new System.Diagnostics.ProcessStartInfo("powershell.exe") { ArgumentList = { "-NoProfile", "-Command", "Start-Sleep -Seconds 30" } }
+            : new System.Diagnostics.ProcessStartInfo("/bin/sh") { ArgumentList = { "-c", "sleep 30" } };
+        startInfo.UseShellExecute = false;
+        startInfo.RedirectStandardOutput = true;
+        startInfo.RedirectStandardError = true;
+        startInfo.CreateNoWindow = true;
+        using var process = System.Diagnostics.Process.Start(startInfo)!;
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
 

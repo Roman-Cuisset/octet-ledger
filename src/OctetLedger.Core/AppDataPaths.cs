@@ -8,14 +8,50 @@ public static class AppDataPaths
         DefaultLocalApplicationDataDirectory,
         "OctetLedger");
 
+    public static string ConfigDirectory
+    {
+        get
+        {
+            if (configuredDataDirectory is not null || OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+                return DataDirectory;
+
+            var xdgConfig = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+            var baseDir = !string.IsNullOrWhiteSpace(xdgConfig) && Path.IsPathRooted(xdgConfig)
+                ? xdgConfig
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config");
+            return Path.Combine(baseDir, "OctetLedger");
+        }
+    }
+
     private static string DefaultLocalApplicationDataDirectory
     {
         get
         {
-            var configured = OperatingSystem.IsWindows() ? Environment.GetEnvironmentVariable("LOCALAPPDATA") : null;
-            return !string.IsNullOrWhiteSpace(configured)
-                ? configured
-                : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (OperatingSystem.IsWindows())
+            {
+                var configured = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+                return !string.IsNullOrWhiteSpace(configured)
+                    ? configured
+                    : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            }
+
+            if (OperatingSystem.IsMacOS())
+            {
+                var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                return !string.IsNullOrWhiteSpace(home)
+                    ? Path.Combine(home, "Library", "Application Support")
+                    : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            }
+
+            var xdgData = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+            if (!string.IsNullOrWhiteSpace(xdgData) && Path.IsPathRooted(xdgData))
+                return xdgData;
+
+            var localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!string.IsNullOrWhiteSpace(localData))
+                return localData;
+
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share");
         }
     }
 
