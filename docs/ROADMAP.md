@@ -1,0 +1,302 @@
+# OctetLedger Roadmap (v0.13.0 to v1.0.0)
+
+## 1. Introduction
+
+This document defines the official roadmap for **OctetLedger** from the current stable release (**v0.13.0**) through the first major stable release (**v1.0.0**).
+
+It serves as the single reference for planned scope, versioning policy, permanent priorities, architectural constraints, and development organization. Planned features described here are **not yet available** unless explicitly marked as released.
+
+- **Official repository**: <https://github.com/Roman-Cuisset/octet-ledger>
+- **Current stable release**: [v0.13.0](https://github.com/Roman-Cuisset/octet-ledger/releases/tag/v0.13.0) (commit `0670772ed9b70cbbe076fef65366a7efd21f3bc3`, released December 24, 2026)
+
+## 2. Project Vision
+
+OctetLedger is a free, open-source, cross-platform network bandwidth monitor written in C#/.NET 10 under the **MIT License**.
+
+It maintains a distinct, focused identity:
+
+- Command-line interface (CLI).
+- Local read-only web dashboard.
+- Independent background collector.
+- Local SQLite storage.
+- Privacy by design (no packet capture, no telemetry, offline-first).
+- Low resource overhead and simplicity.
+- Autonomous operation without cloud dependencies.
+
+**Target platforms (six native architectures):**
+
+- Windows x64 and ARM64.
+- Linux x64 and ARM64.
+- macOS Intel (`osx-x64`) and Apple Silicon (`osx-arm64`).
+
+## 3. Relationship with Octelyo
+
+`OctetLedger.Core` is the shared, cross-platform, versioned network engine used by both **OctetLedger** and **Octelyo**.
+
+**Octelyo** is an independent graphical application built with Avalonia UI under the **GPL-3.0** license.
+
+- OctetLedger and Octelyo keep completely separate installations, background collectors, SQLite databases, settings, user interfaces, and release cycles.
+- OctetLedger follows its own roadmap. Additional requirements from Octelyo are folded into the most appropriate planned OctetLedger version without duplicating engines or routinely disrupting the roadmap.
+- No GPL-licensed code may be transferred into the MIT-licensed `OctetLedger.Core` engine without appropriate rights and licensing review.
+
+## 4. Version Summary
+
+| Version | Theme | Status |
+|---|---|---|
+| [v0.13.0](#v0130--cross-platform-foundation) | Cross-platform foundation | Released (December 24, 2026) |
+| [v0.14.0](#v0140--network-engine-reliability) | Network engine reliability | Planned (next release) |
+| [v0.15.0](#v0150--native-platform-integration) | Native platform integration | Planned |
+| [v0.16.0](#v0160--per-application-network-monitoring) | Per-application network monitoring | Planned |
+| [v0.17.0](#v0170--advanced-statistics-and-analytics) | Advanced statistics and analytics | Planned |
+| [v0.18.0](#v0180--performance-and-distribution) | Performance and distribution | Planned |
+| [v0.19.0](#v0190--stability-and-10-readiness) | Stability and 1.0 readiness | Planned |
+| [v1.0.0](#v100--first-major-stable-release) | First major stable release | Planned |
+
+## 5. Detailed Roadmap
+
+### v0.13.0 — Cross-platform foundation
+
+**Status**: Released on December 24, 2026.  
+**Release**: <https://github.com/Roman-Cuisset/octet-ledger/releases/tag/v0.13.0>  
+**Commit**: `0670772ed9b70cbbe076fef65366a7efd21f3bc3`
+
+**Delivered:**
+
+- Windows, Linux, and macOS support.
+- Six architectures executed and tested natively (`win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`).
+- Native OS network counter engines.
+- Cross-platform abstractions.
+- Network interface classification.
+- VPN double-counting prevention with documented limitations.
+- Shared `OctetLedger.Core` engine.
+- Versioned NuGet package under the MIT license.
+- Compatibility with v0.12.0 public APIs.
+- SQLite schema v6 compatibility.
+- 1,675 cumulative passing tests across all six targets.
+- Six standalone self-contained distributions.
+- Published on GitHub Releases.
+
+For technical details and documented platform limitations, see [docs/architecture-v0.13.0.md](architecture-v0.13.0.md) and [docs/unix-install.md](unix-install.md).
+
+### v0.14.0 — Network engine reliability
+
+**Status**: Planned (next release).
+
+**High priorities:**
+
+- Automatic SR-IOV deduplication.
+- Use of Linux interface master/slave relationships, including `IFLA_MASTER`.
+- Validation of macOS counters beyond 4 GiB.
+- Verification of potential truncation and precision limits in native counters.
+- Advanced handling of simultaneous VPNs.
+- Double-counting prevention with WireGuard, Tailscale, OpenVPN, and virtual interfaces.
+- Hardened protection for concurrent SQLite restores on POSIX systems.
+- Handling of connection changes.
+- Handling of interface identifier resets and reuse.
+- Recovery after sleep and collection interruptions.
+
+**Medium priorities:**
+
+- Network classification diagnostics.
+- Improved reporting for uncertain measurements.
+- Documentation of measurement boundaries.
+- Clear distinction between measured, estimated, and unavailable data.
+
+Existing data compatibility and Windows stability must be preserved.
+
+### v0.15.0 — Native platform integration
+
+**Status**: Planned.
+
+**Objective**: Make OctetLedger as convenient to install, update, and operate on Linux and macOS as on Windows.
+
+**Planned features:**
+
+- Integrated, atomic self-updates on Linux and macOS.
+- SHA-256 verification of downloaded updates.
+- Safe rollback to the previous version.
+- Full qualification of user-level `systemd`.
+- Full qualification of user-level `launchd`.
+- Verification of automatic startup after reboot and re-login.
+- Simplified installation and uninstallation.
+- Proper file and directory permission handling.
+- Compliance with OS-specific directory conventions.
+- Improved system diagnostics.
+- Preservation of data and settings across updates.
+
+### v0.16.0 — Per-application network monitoring
+
+**Status**: Planned.
+
+**Objective**: Gradually integrate per-application traffic attribution into the shared engine.
+
+**Planned features:**
+
+- Integration of the Windows ETW engine developed in Octelyo into `OctetLedger.Core`, after technical review and verification of the rights required to maintain the MIT license.
+- Reliable process and application identification.
+- PID reuse handling.
+- Stable process identity.
+- Retention of history for stopped applications.
+- Feasibility study and implementation of a Linux attribution engine if technically viable.
+- Feasibility study and implementation of a macOS attribution engine if technically viable.
+- Transparent accounting of unattributed traffic.
+- Per-application statistics in the CLI and local web dashboard.
+- Versioned, documented shared API for Octelyo.
+- Explicit exposure of capabilities, required permissions, limitations, and precision levels.
+
+**Explicit boundaries:**
+
+- Do not promise cross-platform parity where OS APIs or permissions do not support it.
+- Never represent an unavailable feature as zero usage.
+- Do not delay an entire release solely because a specific platform attribution engine requires further research.
+
+### v0.17.0 — Advanced statistics and analytics
+
+**Status**: Planned.
+
+**Objective**: Enrich OctetLedger's own analysis and reporting capabilities.
+
+**Planned features:**
+
+- Period comparisons: day, week, month, and year.
+- Usage forecasts clearly labeled as estimates.
+- Advanced network budgets.
+- Customizable thresholds and billing/tracking periods.
+- Detailed history per interface.
+- Per-application history where available.
+- Improved CSV and JSON exports.
+- Customizable reports.
+- Improved CLI statistics.
+- Improved usability and readability of the local web dashboard.
+- Accessibility improvements, keyboard navigation, and contrast.
+
+OctetLedger retains its local web dashboard and will not develop a native desktop GUI competing with Octelyo.
+
+### v0.18.0 — Performance and distribution
+
+**Status**: Planned.
+
+**Objective**: Optimize resource consumption and improve software availability.
+
+**Planned features:**
+
+- Measured CPU usage optimization.
+- Memory usage optimization.
+- SQLite optimization for large histories.
+- Reasonable reduction in release archive size.
+- Preservation of standalone self-contained distributions.
+- Evaluation and possible integration of Homebrew.
+- Evaluation and possible distribution of DEB packages.
+- Evaluation and possible distribution of RPM packages.
+- Continued WinGet maintenance.
+- Possible publication of `OctetLedger.Core` on NuGet.org, strictly subject to explicit authorization.
+- Expanded Linux compatibility based on real user needs.
+
+New distribution channels should only be introduced if their ongoing maintenance remains reasonable.
+
+### v0.19.0 — Stability and 1.0 readiness
+
+**Status**: Planned.
+
+**Objective**: Prepare a durable, maintainable major release.
+
+**Planned work:**
+
+- Stabilization of `OctetLedger.Core` public APIs.
+- Stabilization of CLI commands.
+- SQLite compatibility and migration hardening.
+- Targeted security checks.
+- Complete user documentation.
+- Developer documentation.
+- Shared engine integration documentation.
+- Full native qualification of all supported architectures.
+- Endurance and extended-collection testing.
+- Verification of privacy guarantees and fully local operation.
+- Reproducible release procedures.
+- Documented handling of known limitations.
+
+### v1.0.0 — First major stable release
+
+**Status**: Planned.
+
+**Objective**: Deliver mature, reliable, and durable cross-platform bandwidth monitoring software.
+
+**Release criteria:**
+
+- Stabilized shared architecture.
+- Sufficiently stable public APIs.
+- Reliable network data collection.
+- Proven data integrity and compatibility.
+- Documented installation and maintenance workflows.
+- Controlled resource usage and performance.
+- Preserved privacy guarantees.
+- Native qualification of all officially supported architectures.
+- Clearly documented known limitations.
+- Shared engine ready for long-term use by Octelyo.
+
+Version `1.0.0` must reflect genuine maturity, not merely a version number bump.
+
+## 6. Versioning Policy
+
+- `0.x.0` releases introduce new features and functional evolutions.
+- `0.x.1`, `0.x.2`, and subsequent patch releases fix concrete defects.
+- Critical fixes may be published independently of the roadmap.
+- Additional requirements from Octelyo are folded into the most appropriate planned release.
+- Features may be moved or regrouped when doing so offers a clear practical benefit.
+- No artificial release deadlines are imposed.
+- Planned features must not be presented as already available.
+- No release may be published without explicit authorization from the project maintainer.
+
+## 7. Permanent Priorities
+
+In strict order of importance:
+
+1. Data reliability and integrity.
+2. Network measurement accuracy.
+3. Security and privacy.
+4. Low overhead and performance.
+5. Cross-platform compatibility.
+6. Maintainability and architectural simplicity.
+7. New features.
+8. Reasonable expansion of distribution channels.
+
+Feature growth must never compromise these fundamental priorities.
+
+## 8. Permanent Architectural Constraints
+
+- MIT license for both OctetLedger and `OctetLedger.Core`.
+- Compatibility with Octelyo under GPL-3.0.
+- No custom kernel drivers.
+- No mandatory paid code-signing certificates.
+- No paid commercial components.
+- No telemetry.
+- No cloud dependency required for operation.
+- No disabling of OS security protections.
+- Native OS APIs preferred.
+- Minimal dependencies.
+- Never fabricate or invent network measurements.
+- Preserve existing user data.
+- Prevent network double counting.
+- Clearly distinguish cross-compilation from native qualification.
+- Full independence of OctetLedger and Octelyo installations.
+- No transfer of GPL code into the MIT engine without appropriate rights.
+
+## 9. Development Organization
+
+The following operating rules apply across all planned versions:
+
+- Target two or three focused missions per release when reasonable.
+- Group compatible work items together.
+- Use the least costly model and effort level sufficient for the task.
+- Prefer Gemini Helium Medium or High in Antigravity.
+- Use Codex or a stronger model only when actual task complexity justifies it.
+- Avoid unnecessary subagents and orchestrators.
+- Run targeted tests during development.
+- Perform proportionate full qualification before release.
+- Reuse previously verified evidence and results where valid.
+- Use targeted CI reruns.
+- Use GitHub Actions for native architectures not available locally.
+- Avoid redundant broad audits.
+- Avoid speculative optimizations.
+- Produce one consolidated final report per mission.
+- Maximize AI quota efficiency without compromising quality, security, or integrity.

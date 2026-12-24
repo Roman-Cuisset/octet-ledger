@@ -394,6 +394,12 @@ It does not record visited sites, IP addresses, or packet contents. Per-applicat
 and byte totals are stored only when the user explicitly runs the elevated `apps monitor` command.
 See the full [Privacy Policy](PRIVACY.md).
 
+## Roadmap
+
+See the official [OctetLedger Roadmap (v0.13.0 to v1.0.0)](docs/ROADMAP.md) for the current
+release baseline, planned milestones, versioning policy, permanent priorities, and architectural
+constraints.
+
 ## License
 
 OctetLedger is released under the [MIT License](LICENSE).
