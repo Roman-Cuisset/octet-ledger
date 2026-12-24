@@ -46,18 +46,42 @@ public sealed record OctetLedgerSettings(
         var path = Path.GetFullPath(settingsPath);
         if (OperatingSystem.IsWindows()) path = path.ToUpperInvariant();
         var lockId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path)));
-        using var mutex = new Mutex(false, $"OctetLedger.Settings.{lockId}");
-        try { mutex.WaitOne(); }
-        catch (AbandonedMutexException) { }
-        try
+        if (OperatingSystem.IsWindows())
         {
-            var settings = update(Load(settingsPath));
-            settings.Save(settingsPath);
-            return settings;
+            using var mutex = new Mutex(false, $"OctetLedger.Settings.{lockId}");
+            try { mutex.WaitOne(); }
+            catch (AbandonedMutexException) { }
+            try
+            {
+                var settings = update(Load(settingsPath));
+                settings.Save(settingsPath);
+                return settings;
+            }
+            finally
+            {
+                mutex.ReleaseMutex();
+            }
         }
-        finally
+
+        using var fileLock = AcquireUnixFileLock(Path.Combine(Path.GetTempPath(), $"octetledger-settings-{lockId}.lock"), TimeSpan.FromSeconds(10));
+        var updated = update(Load(settingsPath));
+        updated.Save(settingsPath);
+        return updated;
+    }
+
+    internal static FileStream AcquireUnixFileLock(string lockPath, TimeSpan timeout)
+    {
+        var deadline = DateTimeOffset.UtcNow + timeout;
+        while (true)
         {
-            mutex.ReleaseMutex();
+            try
+            {
+                return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1);
+            }
+            catch (IOException) when (DateTimeOffset.UtcNow < deadline)
+            {
+                Thread.Sleep(20);
+            }
         }
     }
 

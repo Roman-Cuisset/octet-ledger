@@ -1,41 +1,40 @@
 using System.Net.NetworkInformation;
+using OctetLedger.Core.Platform;
 
 namespace OctetLedger.Core;
 
 public static class NetworkInterfaceReader
 {
-    public static IReadOnlyList<NetworkInterfaceSnapshot> ReadAll()
+    public static INetworkInterfaceProvider CreatePlatformProvider()
     {
-        var capturedAt = DateTimeOffset.Now;
-        var snapshots = new List<NetworkInterfaceSnapshot>();
+        if (OperatingSystem.IsWindows())
+            return new WindowsNetworkInterfaceProvider();
+        if (OperatingSystem.IsLinux())
+            return new LinuxNetworkInterfaceProvider();
+        if (OperatingSystem.IsMacOS())
+            return new MacOsNetworkInterfaceProvider();
+        return new WindowsNetworkInterfaceProvider();
+    }
 
-        foreach (var networkInterface in NetworkInterface.GetAllNetworkInterfaces())
-        {
-            try
-            {
-                var statistics = networkInterface.GetIPStatistics();
-                snapshots.Add(new NetworkInterfaceSnapshot(
-                    networkInterface.Id,
-                    networkInterface.Name,
-                    networkInterface.Description,
-                    networkInterface.NetworkInterfaceType.ToString(),
-                    networkInterface.OperationalStatus.ToString(),
-                    networkInterface.Speed,
-                    statistics.BytesReceived,
-                    statistics.BytesSent,
-                    capturedAt));
-            }
-            catch (NetworkInformationException)
-            {
-                // Some short-lived virtual adapters disappear while being read.
-            }
-        }
+    public static IReadOnlyList<NetworkInterfaceSample> ReadSamples() =>
+        CreatePlatformProvider().ReadSamples();
 
-        return snapshots
-            .OrderByDescending(snapshot => snapshot.Status == OperationalStatus.Up.ToString())
-            .ThenBy(snapshot => snapshot.Name, StringComparer.OrdinalIgnoreCase)
+    public static IReadOnlyList<NetworkInterfaceSample> ReadDistinctSamples()
+    {
+        var samples = ReadSamples();
+        var collapsed = CollapseDuplicates(samples.Select(sample => sample.Snapshot))
+            .Select(snapshot => snapshot.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        return samples
+            .Where(sample => collapsed.Contains(sample.Snapshot.Id))
+            .OrderByDescending(sample => sample.Snapshot.Status == OperationalStatus.Up.ToString())
+            .ThenBy(sample => sample.Snapshot.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
     }
+
+    public static IReadOnlyList<NetworkInterfaceSnapshot> ReadAll() =>
+        ReadSamples().Select(sample => sample.Snapshot).ToArray();
 
     public static IReadOnlyList<NetworkInterfaceSnapshot> ReadDistinct()
     {

@@ -106,6 +106,9 @@ internal static class UpdateCommand
 
     private static async Task<int> InstallAsync(Version currentVersion)
     {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Automatic in-place update installation is currently supported only on Windows. Use 'octetledger update check' and download the verified release package manually.");
+
         using var client = CreateClient();
         var release = await new UpdateChecker(client).CheckAsync(currentVersion);
         if (release is null)
@@ -131,6 +134,9 @@ internal static class UpdateCommand
 
     private static int StartRollback()
     {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Automatic in-place rollback is currently supported only on Windows.");
+
         var executable = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(executable))
             throw new InvalidOperationException("The current executable path is unavailable.");

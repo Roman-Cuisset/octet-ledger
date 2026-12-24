@@ -22,11 +22,13 @@ jobs:
       - name: Verify tag matches project version
         shell: pwsh
         run: |
-          [xml]$project = Get-Content 'src/OctetLedger.Cli/OctetLedger.Cli.csproj'
-          $projectVersion = $project.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          [xml]$cliProject = Get-Content 'src/OctetLedger.Cli/OctetLedger.Cli.csproj'
+          [xml]$coreProject = Get-Content 'src/OctetLedger.Core/OctetLedger.Core.csproj'
+          $cliVersion = $cliProject.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          $coreVersion = $coreProject.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
           $tagVersion = $env:GITHUB_REF_NAME.TrimStart('v')
-          if ($projectVersion -ne $tagVersion) {
-            throw "Release tag $tagVersion does not match project version $projectVersion."
+          if ($cliVersion -ne $tagVersion -or $coreVersion -ne $tagVersion) {
+            throw "Release tag $tagVersion does not match CLI ($cliVersion) and Core ($coreVersion) versions."
           }
 
       - name: Restore
@@ -40,6 +42,25 @@ jobs:
 
       - name: Test
         run: dotnet test --configuration Release --no-build
+
+      - name: Pack OctetLedger.Core NuGet package
+        run: |
+          dotnet pack src/OctetLedger.Core/OctetLedger.Core.csproj --configuration Release --no-build --output artifacts/packages
+        shell: pwsh
+
+      - name: Generate NuGet SHA-256
+        shell: pwsh
+        run: |
+          Get-ChildItem artifacts/packages/*.nupkg | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            Set-Content -LiteralPath "$($_.FullName).sha256" -Value "$hash  $($_.Name)" -Encoding Ascii
+          }
+
+      - name: Upload Core package artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: package-core-nuget
+          path: artifacts/packages/*
 
   windows:
     needs: test
@@ -134,8 +155,68 @@ jobs:
           name: package-${{ matrix.runtime }}
           path: artifacts/packages/*
 
+  unix:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runtime: linux-x64
+            runner: ubuntu-latest
+            architecture: X64
+          - runtime: linux-arm64
+            runner: ubuntu-24.04-arm
+            architecture: ARM64
+          - runtime: osx-x64
+            runner: macos-15-intel
+            architecture: X64
+          - runtime: osx-arm64
+            runner: macos-15
+            architecture: ARM64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Require native runner architecture
+        run: |
+          if [[ "$RUNNER_ARCH" != "${{ matrix.architecture }}" ]]; then
+            echo "Expected ${{ matrix.architecture }}, got $RUNNER_ARCH" >&2
+            exit 1
+          fi
+
+      - name: Restore and test on native architecture
+        run: dotnet test --configuration Release --nologo
+
+      - name: Publish self-contained Unix executable
+        run: >-
+          dotnet publish src/OctetLedger.Cli/OctetLedger.Cli.csproj
+          --configuration Release
+          --runtime ${{ matrix.runtime }}
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=None
+          --output artifacts/${{ matrix.runtime }}
+
+      - name: Build tar.gz package and checksum
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          bash scripts/package-unix.sh "$VERSION" "${{ matrix.runtime }}" "artifacts/${{ matrix.runtime }}/octetledger" "artifacts/packages"
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: package-${{ matrix.runtime }}
+          path: artifacts/packages/*
+
   release:
-    needs: windows
+    needs: [windows, unix]
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -159,4 +240,4 @@ jobs:
           else
             notes=(--notes "Detailed release notes: https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md" --generate-notes)
           fi
-          gh release create "$GITHUB_REF_NAME" artifacts/packages/*.zip artifacts/packages/*.sha256 "${notes[@]}" --verify-tag
+          gh release create "$GITHUB_REF_NAME" artifacts/packages/*.zip artifacts/packages/*.tar.gz artifacts/packages/*.nupkg artifacts/packages/*.sha256 "${notes[@]}" --verify-tag

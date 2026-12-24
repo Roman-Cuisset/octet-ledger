@@ -1,5 +1,4 @@
 using System.Net;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using OctetLedger.Core;
@@ -39,8 +38,8 @@ public class UpdateCheckerTests
     {
         if (scenario == "invalid-json") return "{";
         if (scenario == "null-response") return "null";
-        var runtime = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "win-arm64" : "win-x64";
-        var package = $"OctetLedger-9.0.0-{runtime}.zip";
+        var runtime = UpdateChecker.ResolveRuntimeIdentifier() ?? "win-x64";
+        var package = UpdateChecker.ResolvePackageName(new Version(9, 0, 0), runtime);
         var release = JsonNode.Parse($$"""
             {
               "tag_name": "v9.0.0",

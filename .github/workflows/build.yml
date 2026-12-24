@@ -2,9 +2,10 @@ name: Build
 
 on:
   push:
-    branches: [main, audit/0.11.0, validation/0.11.1-collector]
+    branches: [main, audit/0.11.0, validation/0.11.1-collector, qualification/0.13.0]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -51,18 +52,53 @@ jobs:
           -p:DebugType=None
           --output artifacts/win-x64
 
+      - name: Pack OctetLedger.Core NuGet package
+        run: >-
+          dotnet pack src/OctetLedger.Core/OctetLedger.Core.csproj
+          --configuration Release
+          --no-build
+          --output artifacts/packages
+
       - name: Smoke test executable
         shell: pwsh
-        run: .\artifacts\win-x64\octetledger.exe version
+        run: |
+          .\artifacts\win-x64\octetledger.exe version
+          .\artifacts\win-x64\octetledger.exe interfaces
 
       - name: Build installation package
         shell: pwsh
-        run: .\scripts\package.ps1 -Version ci
+        run: |
+          [xml]$project = Get-Content 'src/OctetLedger.Cli/OctetLedger.Cli.csproj'
+          $version = $project.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          .\scripts\package.ps1 -Version $version
 
       - name: Test complete native installation lifecycle
         timeout-minutes: 15
         shell: pwsh
-        run: .\scripts\test-install-lifecycle.ps1 -PackagePath .\artifacts\packages\OctetLedger-ci-win-x64.zip -EvidencePath .\artifacts\validation\lifecycle-win-x64.json
+        run: |
+          [xml]$project = Get-Content 'src/OctetLedger.Cli/OctetLedger.Cli.csproj'
+          $version = $project.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          .\scripts\test-install-lifecycle.ps1 -PackagePath ".\artifacts\packages\OctetLedger-$version-win-x64.zip" -EvidencePath .\artifacts\validation\lifecycle-win-x64.json
+
+      - name: Measure Windows x64 collector RSS and CPU (10s)
+        shell: pwsh
+        run: |
+          $dataDir = Join-Path ([IO.Path]::GetTempPath()) ("ol-perf-" + [Guid]::NewGuid().ToString('N'))
+          try {
+            $proc = Start-Process -FilePath .\artifacts\win-x64\octetledger.exe -ArgumentList @('monitor','--quiet','--interval','2','--data-dir',$dataDir) -PassThru -WindowStyle Hidden
+            Start-Sleep -Seconds 10
+            $proc.Refresh()
+            [pscustomobject]@{
+              runtime = 'win-x64'
+              workingSetBytes = $proc.WorkingSet64
+              privateBytes = $proc.PrivateMemorySize64
+              cpuSeconds = $proc.TotalProcessorTime.TotalSeconds
+              binaryBytes = (Get-Item .\artifacts\win-x64\octetledger.exe).Length
+            } | ConvertTo-Json | Set-Content .\artifacts\validation\collector-perf-win-x64.json
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          } finally {
+            Remove-Item -LiteralPath $dataDir -Recurse -Force -ErrorAction SilentlyContinue
+          }
 
       - name: Retain lifecycle evidence
         if: always()
@@ -70,6 +106,14 @@ jobs:
         with:
           name: lifecycle-win-x64
           path: artifacts/validation/*
+          if-no-files-found: error
+
+      - name: Retain Windows x64 and Core NuGet packages
+        if: success()
+        uses: actions/upload-artifact@v6
+        with:
+          name: package-win-x64
+          path: artifacts/packages/*
           if-no-files-found: error
 
   arm64:
@@ -112,15 +156,42 @@ jobs:
         run: |
           if ($env:RUNNER_ARCH -ne 'ARM64') { throw "Expected an ARM64 runner, got $env:RUNNER_ARCH." }
           .\artifacts\win-arm64\octetledger.exe version
+          .\artifacts\win-arm64\octetledger.exe interfaces
 
       - name: Build ARM64 installation package
         shell: pwsh
-        run: .\scripts\package.ps1 -Version ci -Runtime win-arm64
+        run: |
+          [xml]$project = Get-Content 'src/OctetLedger.Cli/OctetLedger.Cli.csproj'
+          $version = $project.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          .\scripts\package.ps1 -Version $version -Runtime win-arm64
 
       - name: Test complete native ARM64 installation lifecycle
         timeout-minutes: 15
         shell: pwsh
-        run: .\scripts\test-install-lifecycle.ps1 -PackagePath .\artifacts\packages\OctetLedger-ci-win-arm64.zip -EvidencePath .\artifacts\validation\lifecycle-win-arm64.json
+        run: |
+          [xml]$project = Get-Content 'src/OctetLedger.Cli/OctetLedger.Cli.csproj'
+          $version = $project.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          .\scripts\test-install-lifecycle.ps1 -PackagePath ".\artifacts\packages\OctetLedger-$version-win-arm64.zip" -EvidencePath .\artifacts\validation\lifecycle-win-arm64.json
+
+      - name: Measure Windows ARM64 collector RSS and CPU (10s)
+        shell: pwsh
+        run: |
+          $dataDir = Join-Path ([IO.Path]::GetTempPath()) ("ol-perf-" + [Guid]::NewGuid().ToString('N'))
+          try {
+            $proc = Start-Process -FilePath .\artifacts\win-arm64\octetledger.exe -ArgumentList @('monitor','--quiet','--interval','2','--data-dir',$dataDir) -PassThru -WindowStyle Hidden
+            Start-Sleep -Seconds 10
+            $proc.Refresh()
+            [pscustomobject]@{
+              runtime = 'win-arm64'
+              workingSetBytes = $proc.WorkingSet64
+              privateBytes = $proc.PrivateMemorySize64
+              cpuSeconds = $proc.TotalProcessorTime.TotalSeconds
+              binaryBytes = (Get-Item .\artifacts\win-arm64\octetledger.exe).Length
+            } | ConvertTo-Json | Set-Content .\artifacts\validation\collector-perf-win-arm64.json
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          } finally {
+            Remove-Item -LiteralPath $dataDir -Recurse -Force -ErrorAction SilentlyContinue
+          }
 
       - name: Retain lifecycle evidence
         if: always()
@@ -128,6 +199,14 @@ jobs:
         with:
           name: lifecycle-win-arm64
           path: artifacts/validation/*
+          if-no-files-found: error
+
+      - name: Retain Windows ARM64 package
+        if: success()
+        uses: actions/upload-artifact@v6
+        with:
+          name: package-win-arm64
+          path: artifacts/packages/*
           if-no-files-found: error
 
   legacy-upgrade:
@@ -176,4 +255,186 @@ jobs:
         with:
           name: upgrade-from-0.3.0-win-x64
           path: artifacts/validation/*
+          if-no-files-found: error
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runtime: linux-x64
+            runner: ubuntu-latest
+            architecture: X64
+            dotnet_arch: x64
+          - runtime: linux-arm64
+            runner: ubuntu-24.04-arm
+            architecture: ARM64
+            dotnet_arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Verify native architecture
+        run: |
+          if [[ "$RUNNER_ARCH" != "${{ matrix.architecture }}" ]]; then
+            echo "Expected ${{ matrix.architecture }}, got $RUNNER_ARCH" >&2
+            exit 1
+          fi
+          dotnet --info | grep -E "Architecture:\s+${{ matrix.dotnet_arch }}\b"
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build and test on native Linux
+        env:
+          DOTNET_CLI_UI_LANGUAGE: en-US
+        run: |
+          mkdir -p artifacts/validation
+          BROWSER=""
+          for candidate in /usr/bin/google-chrome /usr/bin/chromium /usr/bin/chromium-browser /snap/bin/chromium; do
+            if [[ -x "$candidate" ]]; then BROWSER="$candidate"; break; fi
+          done
+          if [[ -n "$BROWSER" ]]; then
+            echo "Found browser: $BROWSER"
+            OCTETLEDGER_TEST_BROWSER="$BROWSER" dotnet test --configuration Release --no-restore --results-directory artifacts/validation --logger "trx;LogFileName=release-${{ matrix.runtime }}.trx"
+          else
+            echo "No Chromium browser preinstalled on ${{ matrix.runner }}; running non-browser test suite (browser tests run on Windows runners)."
+            dotnet test --configuration Release --no-restore --filter "FullyQualifiedName!~DashboardChartTests&FullyQualifiedName!~DashboardCoverageTests&FullyQualifiedName!~DashboardSecurityTests" --results-directory artifacts/validation --logger "trx;LogFileName=release-${{ matrix.runtime }}.trx"
+          fi
+
+      - name: Publish self-contained Linux binary
+        run: >-
+          dotnet publish src/OctetLedger.Cli/OctetLedger.Cli.csproj
+          --configuration Release
+          --runtime ${{ matrix.runtime }}
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=None
+          --output artifacts/${{ matrix.runtime }}
+
+      - name: Package Linux tar.gz and checksum
+        run: |
+          VERSION="$(sed -n 's/.*<Version>\(.*\)<\/Version>.*/\1/p' src/OctetLedger.Cli/OctetLedger.Cli.csproj | head -n 1)"
+          bash scripts/package-unix.sh "$VERSION" "${{ matrix.runtime }}" "artifacts/${{ matrix.runtime }}/octetledger" "artifacts/packages"
+          echo "PKG_VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Verify Linux native behavior and archive
+        run: |
+          bash scripts/verify-unix.sh "${{ matrix.runtime }}" "artifacts/packages/OctetLedger-${PKG_VERSION}-${{ matrix.runtime }}.tar.gz" "artifacts/validation"
+
+      - name: Retain Linux validation evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: validation-${{ matrix.runtime }}
+          path: artifacts/validation/*
+          if-no-files-found: error
+
+      - name: Retain Linux package
+        if: success()
+        uses: actions/upload-artifact@v6
+        with:
+          name: package-${{ matrix.runtime }}
+          path: artifacts/packages/*
+          if-no-files-found: error
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runtime: osx-x64
+            runner: macos-15-intel
+            architecture: X64
+            dotnet_arch: x64
+          - runtime: osx-arm64
+            runner: macos-15
+            architecture: ARM64
+            dotnet_arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Verify native architecture
+        run: |
+          if [[ "$RUNNER_ARCH" != "${{ matrix.architecture }}" ]]; then
+            echo "Expected ${{ matrix.architecture }}, got $RUNNER_ARCH" >&2
+            exit 1
+          fi
+          dotnet --info | grep -E "Architecture:\s+${{ matrix.dotnet_arch }}\b"
+
+      - name: Verify macOS IFMIB_IFDATA ABI against SDK headers
+        run: |
+          mkdir -p artifacts/validation
+          clang -Wall -Wextra scripts/probes/macos_ifmib_check.c -o /tmp/macos_ifmib_check
+          /tmp/macos_ifmib_check | tee "artifacts/validation/macos-abi-${{ matrix.runtime }}.txt"
+          rm -f /tmp/macos_ifmib_check
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build and test on native macOS
+        env:
+          DOTNET_CLI_UI_LANGUAGE: en-US
+        run: |
+          BROWSER=""
+          for candidate in "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" "/Applications/Chromium.app/Contents/MacOS/Chromium" "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"; do
+            if [[ -x "$candidate" ]]; then BROWSER="$candidate"; break; fi
+          done
+          if [[ -n "$BROWSER" ]]; then
+            echo "Found browser: $BROWSER"
+            OCTETLEDGER_TEST_BROWSER="$BROWSER" dotnet test --configuration Release --no-restore --results-directory artifacts/validation --logger "trx;LogFileName=release-${{ matrix.runtime }}.trx"
+          else
+            echo "No Chromium browser preinstalled on ${{ matrix.runner }}; running non-browser test suite (browser tests run on Windows runners)."
+            dotnet test --configuration Release --no-restore --filter "FullyQualifiedName!~DashboardChartTests&FullyQualifiedName!~DashboardCoverageTests&FullyQualifiedName!~DashboardSecurityTests" --results-directory artifacts/validation --logger "trx;LogFileName=release-${{ matrix.runtime }}.trx"
+          fi
+
+      - name: Publish self-contained macOS binary
+        run: >-
+          dotnet publish src/OctetLedger.Cli/OctetLedger.Cli.csproj
+          --configuration Release
+          --runtime ${{ matrix.runtime }}
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=None
+          --output artifacts/${{ matrix.runtime }}
+
+      - name: Package macOS tar.gz and checksum
+        run: |
+          VERSION="$(sed -n 's/.*<Version>\(.*\)<\/Version>.*/\1/p' src/OctetLedger.Cli/OctetLedger.Cli.csproj | head -n 1)"
+          bash scripts/package-unix.sh "$VERSION" "${{ matrix.runtime }}" "artifacts/${{ matrix.runtime }}/octetledger" "artifacts/packages"
+          echo "PKG_VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Verify macOS native behavior and archive
+        run: |
+          bash scripts/verify-unix.sh "${{ matrix.runtime }}" "artifacts/packages/OctetLedger-${PKG_VERSION}-${{ matrix.runtime }}.tar.gz" "artifacts/validation"
+
+      - name: Retain macOS validation evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: validation-${{ matrix.runtime }}
+          path: artifacts/validation/*
+          if-no-files-found: error
+
+      - name: Retain macOS package
+        if: success()
+        uses: actions/upload-artifact@v6
+        with:
+          name: package-${{ matrix.runtime }}
+          path: artifacts/packages/*
           if-no-files-found: error

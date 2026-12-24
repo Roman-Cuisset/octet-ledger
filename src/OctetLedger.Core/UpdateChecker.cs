@@ -37,13 +37,9 @@ public sealed class UpdateChecker(HttpClient httpClient)
 
         var version = ParseVersion(release.TagName);
         if (version <= currentVersion) return null;
-        var runtime = RuntimeInformation.ProcessArchitecture switch
-        {
-            Architecture.X64 => "win-x64",
-            Architecture.Arm64 => "win-arm64",
-            _ => throw new PlatformNotSupportedException("Updates are available only for Windows x64 and ARM64.")
-        };
-        var packageName = $"OctetLedger-{version}-{runtime}.zip";
+        var runtime = ResolveRuntimeIdentifier()
+            ?? throw new PlatformNotSupportedException("Updates are not supported on this platform and architecture.");
+        var packageName = ResolvePackageName(version, runtime);
         var package = FindAsset(release.Assets, packageName);
         var checksum = FindAsset(release.Assets, $"{packageName}.sha256");
         if (package is null || checksum is null)
@@ -56,6 +52,38 @@ public sealed class UpdateChecker(HttpClient httpClient)
             RequireGitHubDownload(package.DownloadUrl),
             RequireGitHubDownload(checksum.DownloadUrl),
             packageName);
+    }
+
+    internal static string ResolvePackageName(Version version, string runtimeIdentifier)
+    {
+        var extension = runtimeIdentifier.StartsWith("win-", StringComparison.OrdinalIgnoreCase) ? ".zip" : ".tar.gz";
+        return $"OctetLedger-{version}-{runtimeIdentifier}{extension}";
+    }
+
+    internal static string? ResolveRuntimeIdentifier() =>
+        ResolveRuntimeIdentifier(
+            OperatingSystem.IsWindows(),
+            OperatingSystem.IsLinux(),
+            OperatingSystem.IsMacOS(),
+            RuntimeInformation.ProcessArchitecture);
+
+    internal static string? ResolveRuntimeIdentifier(
+        bool isWindows,
+        bool isLinux,
+        bool isMacOS,
+        Architecture architecture)
+    {
+        var arch = architecture switch
+        {
+            Architecture.X64 => "x64",
+            Architecture.Arm64 => "arm64",
+            _ => null
+        };
+        if (arch is null) return null;
+        if (isWindows) return $"win-{arch}";
+        if (isLinux) return $"linux-{arch}";
+        if (isMacOS) return $"osx-{arch}";
+        return null;
     }
 
     internal static Version ParseVersion(string? tag)

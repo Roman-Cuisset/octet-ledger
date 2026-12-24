@@ -97,7 +97,7 @@ internal static class DiagnosticsCommand
             FormatVersion = 1,
             SnapshotUtc = snapshotUtc,
             ApplicationVersion = version.ToString(),
-            Platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsLinux() ? "Linux" : "Other",
+            Platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsLinux() ? "Linux" : OperatingSystem.IsMacOS() ? "macOS" : "Other",
             OsVersion = Environment.OSVersion.Version.ToString(),
             OsArchitecture = RuntimeInformation.OSArchitecture.ToString(),
             ProcessArchitecture = RuntimeInformation.ProcessArchitecture.ToString(),
@@ -201,8 +201,9 @@ internal static class DiagnosticsCommand
         Console.WriteLine($"OctetLedger doctor ({version})");
         Check("Executable", Environment.ProcessPath is { Length: > 0 } executable && File.Exists(executable), Environment.ProcessPath ?? "unavailable", ref failures);
 
-        var pathMatches = FindExecutablesOnPath("octetledger.exe");
-        Check("PATH", pathMatches.Count > 0, pathMatches.Count == 0 ? "octetledger.exe not found" : string.Join("; ", pathMatches), ref failures);
+        var expectedExecutableName = OperatingSystem.IsWindows() ? "octetledger.exe" : "octetledger";
+        var pathMatches = FindExecutablesOnPath(expectedExecutableName);
+        Check("PATH", pathMatches.Count > 0, pathMatches.Count == 0 ? $"{expectedExecutableName} not found" : string.Join("; ", pathMatches), ref failures);
         if (pathMatches.Count > 1)
         {
             Console.WriteLine($"WARN  Duplicate PATH entries: {pathMatches.Count} OctetLedger executables found");
@@ -236,8 +237,9 @@ internal static class DiagnosticsCommand
         var activeInterfaces = NetworkInterfaceReader.ReadDistinct().Where(snapshot => snapshot.Status == "Up").ToArray();
         var physicalCount = activeInterfaces.Count(snapshot => NetworkInterfaceSelector.IsLikelyPhysical(snapshot.Name, snapshot.Description, snapshot.Type));
         Check("Network", activeInterfaces.Length > 0, $"{activeInterfaces.Length.ToString(CultureInfo.InvariantCulture)} active interface(s), {physicalCount} physical", ref failures);
+        var platformName = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsLinux() ? "Linux" : OperatingSystem.IsMacOS() ? "macOS" : "system";
         foreach (var iface in activeInterfaces.Where(snapshot => NetworkInterfaceSelector.IsLikelyPhysical(snapshot.Name, snapshot.Description, snapshot.Type)))
-            Console.WriteLine($"      {iface.Name} ({iface.Type}): {ByteFormatter.Format(iface.BytesReceived)} recv, {ByteFormatter.Format(iface.BytesSent)} sent [Windows counter]");
+            Console.WriteLine($"      {iface.Name} ({iface.Type}): {ByteFormatter.Format(iface.BytesReceived)} recv, {ByteFormatter.Format(iface.BytesSent)} sent [{platformName} counter]");
 
         if (AppDataPaths.IsPortable)
             Check("Collection mode", true, "portable; use explicit collect or foreground monitor commands", ref failures);
@@ -266,7 +268,7 @@ internal static class DiagnosticsCommand
             if (hidden > 0)
                 Console.WriteLine($"      ({hidden} nonphysical interface(s) with < 1 MiB total hidden)");
             if (stored.Count > 0 && activeInterfaces.Length > 0)
-                Console.WriteLine("INFO  Windows counters and OctetLedger history cover different time windows.");
+                Console.WriteLine($"INFO  {platformName} counters and OctetLedger history cover different time windows.");
         }
 
         var settings = OctetLedgerSettings.Load();

@@ -29,7 +29,15 @@ internal static class DashboardCommand
         Console.WriteLine("Press Ctrl+C to stop.");
         if (!CommandLineArguments.HasFlag(arguments, "--no-open"))
         {
-            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(); }
+            try
+            {
+                if (OperatingSystem.IsWindows())
+                    Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
+                else if (OperatingSystem.IsMacOS())
+                    Process.Start(new ProcessStartInfo("open", url) { UseShellExecute = false })?.Dispose();
+                else if (OperatingSystem.IsLinux())
+                    Process.Start(new ProcessStartInfo("xdg-open", url) { UseShellExecute = false })?.Dispose();
+            }
             catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
             {
                 Console.Error.WriteLine($"Could not open a browser: {exception.Message}. Open {url} manually.");

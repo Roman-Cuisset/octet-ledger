@@ -84,7 +84,8 @@ static int ShowSummary(string[] arguments)
     { Console.Error.WriteLine("Use either --all or --interface, not both."); return 2; }
     var selected = SelectSnapshots(NetworkInterfaceReader.ReadDistinct(), arguments);
     if (selected is null) return 2;
-    Console.WriteLine("OctetLedger — current Windows interface counters\n");
+    var platformLabel = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsLinux() ? "Linux" : OperatingSystem.IsMacOS() ? "macOS" : "system";
+    Console.WriteLine($"OctetLedger — current {platformLabel} interface counters\n");
     if (selected.Count == 0)
     {
         Console.Error.WriteLine("No active network interface was found.");
@@ -97,7 +98,7 @@ static int ShowSummary(string[] arguments)
         Console.WriteLine($"  Sent      {ByteFormatter.Format(snapshot.BytesSent),12}");
         Console.WriteLine($"  Total     {ByteFormatter.Format(snapshot.BytesReceived + snapshot.BytesSent),12}");
     }
-    Console.WriteLine("\nThese are live Windows counters, not OctetLedger history. They can reset after a reboot,");
+    Console.WriteLine($"\nThese are live {platformLabel} counters, not OctetLedger history. They can reset after a reboot,");
     Console.WriteLine("driver restart, or adapter disable/enable. Use 'octetledger today' for recorded traffic.");
     return 0;
 }
@@ -115,7 +116,8 @@ static int ShowInterfaces(string[] arguments)
         Console.WriteLine($"{marker,-7} {snapshot.Status,-10} {Trim(snapshot.Name, 28),-28} {Trim(snapshot.Type, 18),-18} " +
                           $"{ByteFormatter.Format(snapshot.BytesReceived),12} {ByteFormatter.Format(snapshot.BytesSent),12}");
     }
-    Console.WriteLine("\nCurrent Windows counters; values can reset independently of OctetLedger history.");
+    var platformLabel = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsLinux() ? "Linux" : OperatingSystem.IsMacOS() ? "macOS" : "system";
+    Console.WriteLine($"\nCurrent {platformLabel} counters; values can reset independently of OctetLedger history.");
     return 0;
 }
 
@@ -168,7 +170,8 @@ static async Task<int> ShowLiveAsync(string[] arguments)
         Console.Error.WriteLine(selector is null ? "No active network interface was found." : $"Interface '{selector}' was not found.");
         return 1;
     }
-    Console.WriteLine($"Live rate on {first.Name} (measured between Windows counter reads). Press Ctrl+C to stop.");
+    var platformLabel = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsLinux() ? "Linux" : OperatingSystem.IsMacOS() ? "macOS" : "system";
+    Console.WriteLine($"Live rate on {first.Name} (measured between {platformLabel} counter reads). Press Ctrl+C to stop.");
     Console.WriteLine($"{"Time",10} {"Download",16} {"Upload",16} {"Total",16}");
     using var cancellation = CreateCancellation();
     var previous = first;
@@ -460,8 +463,9 @@ static int ManageCollector(string[] arguments)
                 return 0;
             case "install":
                 var executable = Environment.ProcessPath;
-                if (string.IsNullOrEmpty(executable) || !string.Equals(Path.GetFileName(executable), "octetledger.exe", StringComparison.OrdinalIgnoreCase))
-                { Console.Error.WriteLine("Install the packaged octetledger.exe first, then run this command."); return 1; }
+                var expectedName = OperatingSystem.IsWindows() ? "octetledger.exe" : "octetledger";
+                if (string.IsNullOrEmpty(executable) || !string.Equals(Path.GetFileName(executable), expectedName, StringComparison.OrdinalIgnoreCase))
+                { Console.Error.WriteLine($"Install the packaged {expectedName} first, then run this command."); return 1; }
                 var installStartup = CollectorTaskManager.Start(reinstall: true);
                 Console.WriteLine(installStartup == CollectorStartupState.Ready
                     ? $"Automatic collection installed and started (every {OctetLedgerDefaults.CollectionIntervalSeconds} seconds)."
@@ -612,8 +616,9 @@ static int ShowStatus()
     Console.WriteLine($"  Observation detail {CollectionDisplay.Timestamp(recentHistory.RawHistoryFromUtc)} onwards; earlier coverage unknown");
     Console.WriteLine($"  Gaps / unknown     {recentHistory.Gaps.Count} interval(s) in the last 7 calendar days; see 'octetledger history'");
 
+    var platformLabel = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsLinux() ? "Linux" : OperatingSystem.IsMacOS() ? "macOS" : "system";
     Console.WriteLine();
-    Console.WriteLine("Current Windows interfaces (live counters, not OctetLedger history):");
+    Console.WriteLine($"Current {platformLabel} interfaces (live counters, not OctetLedger history):");
     var activeWindows = windowsInterfaces.Where(snapshot => snapshot.Status == "Up" && snapshot.Type is not ("Loopback" or "Tunnel")).ToArray();
     if (activeWindows.Length == 0)
         Console.WriteLine("  No active interface found.");
@@ -641,7 +646,7 @@ static int ShowStatus()
     if (activeWindows.Length > 0 && storedInterfaces.Count > 0)
     {
         Console.WriteLine();
-        Console.WriteLine("Windows counters and OctetLedger history cover different time windows and can reset independently.");
+        Console.WriteLine($"{platformLabel} counters and OctetLedger history cover different time windows and can reset independently.");
         Console.WriteLine("Use 'octetledger daily --all' to see all stored interfaces or '--interface <name>' to select one.");
     }
     return 0;

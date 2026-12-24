@@ -33,8 +33,11 @@ internal sealed class BoundedCollectorLog
         this.path = Path.GetFullPath(path);
         this.errorStatePath = errorStatePath;
         this.maximumFileBytes = maximumFileBytes;
-        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(this.path.ToUpperInvariant())));
-        mutexName = $@"Local\OctetLedgerJournal.{key}";
+        var normalizedPath = OperatingSystem.IsWindows() ? this.path.ToUpperInvariant() : this.path;
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalizedPath)));
+        mutexName = OperatingSystem.IsWindows()
+            ? $@"Local\OctetLedgerJournal.{key}"
+            : Path.Combine(Path.GetTempPath(), $"octetledger-journal-{key}.lock");
     }
 
     internal void RecordError(Exception exception, DateTimeOffset timestampUtc)
@@ -190,6 +193,12 @@ internal sealed class BoundedCollectorLog
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            if (!OperatingSystem.IsWindows())
+            {
+                using var fileLock = OctetLedgerSettings.AcquireUnixFileLock(mutexName, TimeSpan.FromSeconds(10));
+                action();
+                return;
+            }
             using var mutex = new Mutex(false, mutexName);
             var acquired = false;
             try

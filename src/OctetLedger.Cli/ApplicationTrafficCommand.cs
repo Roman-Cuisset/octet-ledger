@@ -50,6 +50,12 @@ internal static class ApplicationTrafficCommand
         if (!CommandLineArguments.ValidateOptions(arguments, [], ["--seconds"])) return 2;
         var seconds = CommandLineArguments.ReadPositiveInteger(arguments, "--seconds", 60, 1, 86400);
         if (seconds is null) return 2;
+        if (!OperatingSystem.IsWindows())
+        {
+            var availability = UnsupportedApplicationTrafficProvider.ForCurrentPlatform().GetAvailability();
+            Console.Error.WriteLine($"Per-application traffic capture is unavailable on this platform ({availability.PlatformMechanism}): {availability.Limitations}");
+            return 1;
+        }
         if (TraceEventSession.IsElevated() != true)
         {
             Console.Error.WriteLine("Application traffic capture requires an elevated Administrator terminal because it uses Windows kernel ETW events.");
