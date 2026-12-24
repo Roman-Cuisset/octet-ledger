@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      skip_arm64:
+        description: "Skip Windows ARM64 job (reuse existing green qualification)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -41,6 +47,13 @@ jobs:
           if ($info -notmatch 'Architecture:\s*x64\b') { throw "Expected a native x64 .NET runtime. $info" }
           dotnet test --configuration Release --no-build --results-directory artifacts/validation --logger "trx;LogFileName=release-win-x64.trx"
 
+      - name: Pack OctetLedger.Core NuGet package
+        run: >-
+          dotnet pack src/OctetLedger.Core/OctetLedger.Core.csproj
+          --configuration Release
+          --no-build
+          --output artifacts/packages
+
       - name: Publish Windows executable
         run: >-
           dotnet publish src/OctetLedger.Cli/OctetLedger.Cli.csproj
@@ -51,13 +64,6 @@ jobs:
           -p:IncludeNativeLibrariesForSelfExtract=true
           -p:DebugType=None
           --output artifacts/win-x64
-
-      - name: Pack OctetLedger.Core NuGet package
-        run: >-
-          dotnet pack src/OctetLedger.Core/OctetLedger.Core.csproj
-          --configuration Release
-          --no-build
-          --output artifacts/packages
 
       - name: Smoke test executable
         shell: pwsh
@@ -117,6 +123,7 @@ jobs:
           if-no-files-found: error
 
   arm64:
+    if: ${{ inputs.skip_arm64 != true }}
     runs-on: windows-11-arm
     steps:
       - name: Check out repository

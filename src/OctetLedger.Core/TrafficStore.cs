@@ -372,7 +372,8 @@ public sealed partial class TrafficStore : IDisposable
     {
         static FileStream OpenGuard(string databasePath)
         {
-            try { return File.Open(databasePath, FileMode.Open, FileAccess.ReadWrite, FileShare.Delete); }
+            var share = OperatingSystem.IsWindows() ? FileShare.Delete : FileShare.None;
+            try { return File.Open(databasePath, FileMode.Open, FileAccess.ReadWrite, share); }
             catch (IOException exception)
             {
                 throw new IOException("The destination database is in use. Close database clients or stop portable monitors and retry restoration; the database was not replaced.", exception);
@@ -389,15 +390,16 @@ public sealed partial class TrafficStore : IDisposable
                 guard.Dispose();
                 // Recover committed WAL pages / hot rollback journals with SQLite itself, never by
                 // moving only the main file. No schema initialization or migration is performed here.
-                using (var recovery = new SqliteConnection(new SqliteConnectionStringBuilder
+                try
                 {
-                    DataSource = path,
-                    Mode = SqliteOpenMode.ReadWrite,
-                    Cache = SqliteCacheMode.Private,
-                    Pooling = false,
-                    DefaultTimeout = 5
-                }.ToString()))
-                {
+                    using var recovery = new SqliteConnection(new SqliteConnectionStringBuilder
+                    {
+                        DataSource = path,
+                        Mode = SqliteOpenMode.ReadWrite,
+                        Cache = SqliteCacheMode.Private,
+                        Pooling = false,
+                        DefaultTimeout = 5
+                    }.ToString());
                     recovery.Open();
                     using var command = recovery.CreateCommand();
                     command.CommandText = "PRAGMA schema_version;";
@@ -405,6 +407,10 @@ public sealed partial class TrafficStore : IDisposable
                     command.CommandText = "PRAGMA journal_mode=DELETE;";
                     if (!string.Equals(command.ExecuteScalar() as string, "delete", StringComparison.OrdinalIgnoreCase))
                         throw new IOException("The destination database journals could not be checkpointed. The database was not replaced.");
+                }
+                catch (SqliteException exception)
+                {
+                    throw new IOException("The destination database is in use. Close database clients or stop portable monitors and retry restoration; the database was not replaced.", exception);
                 }
                 guard = OpenGuard(path);
             }
