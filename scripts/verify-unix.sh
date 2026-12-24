@@ -105,8 +105,19 @@ fi
 echo "=== DASHBOARD HTTP CHECK ==="
 "$BIN" dashboard --no-open --port 18765 --data-dir "$DATA_DIR" >"$EVIDENCE_DIR/dashboard-$RUNTIME.log" 2>&1 &
 DPID=$!
-sleep 2
-curl -fsS http://127.0.0.1:18765/ >/dev/null
+READY=0
+for _ in $(seq 1 20); do
+    if curl -fsS http://127.0.0.1:18765/ >/dev/null 2>&1; then
+        READY=1
+        break
+    fi
+    sleep 1
+done
+if [[ "$READY" -ne 1 ]]; then
+    echo "Dashboard failed to respond within 20s" >&2
+    cat "$EVIDENCE_DIR/dashboard-$RUNTIME.log" >&2 || true
+    exit 1
+fi
 curl -fsS http://127.0.0.1:18765/api/data > "$EVIDENCE_DIR/dashboard-api-$RUNTIME.json"
 kill "$DPID" 2>/dev/null || true
 wait "$DPID" 2>/dev/null || true
