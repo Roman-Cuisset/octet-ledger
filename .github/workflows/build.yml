@@ -360,19 +360,10 @@ jobs:
           if-no-files-found: error
 
   macos:
-    if: ${{ inputs.only_osx_x64 != true || matrix.runtime == 'osx-x64' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runtime: osx-x64
-            runner: macos-15-intel
-            architecture: X64
-            dotnet_arch: x64
-          - runtime: osx-arm64
-            runner: macos-15
-            architecture: ARM64
-            dotnet_arch: arm64
+        include: ${{ fromJSON(inputs.only_osx_x64 == true && '[{"runtime":"osx-x64","runner":"macos-15-intel","architecture":"X64","dotnet_arch":"x64"}]' || '[{"runtime":"osx-x64","runner":"macos-15-intel","architecture":"X64","dotnet_arch":"x64"},{"runtime":"osx-arm64","runner":"macos-15","architecture":"ARM64","dotnet_arch":"arm64"}]') }}
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Check out repository
