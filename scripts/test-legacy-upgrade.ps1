@@ -65,12 +65,12 @@ function Get-Worker {
         Where-Object { $_.ExecutablePath -eq $installed -and $_.CommandLine -match '\smonitor\s' -and $_.CommandLine -match '--background' }
 }
 function Assert-Registration([bool]$Legacy) {
-    $key = Get-ItemProperty -LiteralPath $startupKey
-    $expected = if ($Legacy) { 'OctetLedger Collector' } else { $runName }
-    $unexpected = if ($Legacy) { $runName } else { 'OctetLedger Collector' }
-    $hasTask = [bool](Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)
-    if (-not $key.PSObject.Properties[$expected] -or $key.$expected -notlike "*$dataDirectory\collector.vbs*" -or
-        $key.PSObject.Properties[$unexpected] -or $hasTask -eq $Legacy) {
+    $key = Get-ItemProperty -LiteralPath $startupKey -ErrorAction SilentlyContinue
+    $oldStartup = $key.PSObject.Properties['OctetLedger Collector']
+    $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    if ($key.PSObject.Properties[$runName] -or ($Legacy -and ($task -or !$oldStartup -or
+        $oldStartup.Value -notlike "*$dataDirectory\collector.vbs*")) -or (!$Legacy -and
+        ($oldStartup -or $task.Actions.Execute -ne (Join-Path $dataDirectory 'collector-launcher.exe')))) {
         throw "Incorrect collector registration (legacy=$Legacy)."
     }
 }

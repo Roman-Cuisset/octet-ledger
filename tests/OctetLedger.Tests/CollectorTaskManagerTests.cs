@@ -6,6 +6,24 @@ namespace OctetLedger.Tests;
 
 public class CollectorTaskManagerTests
 {
+    [Fact]
+    public void ScheduledTaskUsesNativeLauncherAtLogonWithLeastPrivilege()
+    {
+        const string launcher = @"C:\Users\Test & data\OctetLedger\collector-launcher.exe";
+        const string executable = @"C:\Programs\Édition & test\octetledger.exe";
+        const string profile = @"C:\Users\Test & data";
+        var task = System.Xml.Linq.XDocument.Parse(CollectorTaskManager.BuildWatchdogTaskXml(
+            launcher, executable, profile, new DateTime(2026, 12, 22, 12, 0, 0, DateTimeKind.Utc)));
+        var ns = task.Root!.Name.Namespace;
+
+        Assert.Equal(launcher, task.Descendants(ns + "Command").Single().Value);
+        Assert.Equal($"\"{executable}\" \"{profile}\"", task.Descendants(ns + "Arguments").Single().Value);
+        Assert.Equal("InteractiveToken", task.Descendants(ns + "LogonType").Single().Value);
+        Assert.Equal("LeastPrivilege", task.Descendants(ns + "RunLevel").Single().Value);
+        Assert.Equal("IgnoreNew", task.Descendants(ns + "MultipleInstancesPolicy").Single().Value);
+        Assert.Single(task.Descendants(ns + "LogonTrigger"));
+        Assert.Equal("PT1M", task.Descendants(ns + "Interval").Single().Value);
+    }
 
     [WindowsFact]
     public void StartupDiagnosticPreservesTheDownloadMarkOnTheAliasTarget()

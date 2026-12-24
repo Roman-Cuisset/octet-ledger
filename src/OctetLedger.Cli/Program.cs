@@ -34,6 +34,8 @@ var rest = effectiveArgs.Skip(1).ToArray();
 int exitCode;
 try
 {
+    if (command is not ("collector" or "monitor" or "version" or "--version" or "help" or "--help" or "-h"))
+        CollectorTaskManager.MigratePortableRegistration();
     exitCode = command switch
     {
         "summary" => ShowSummary(rest),
@@ -66,7 +68,7 @@ try
     };
 }
 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or
-                                Microsoft.Data.Sqlite.SqliteException or System.ComponentModel.Win32Exception or TimeoutException)
+                                Microsoft.Data.Sqlite.SqliteException or System.ComponentModel.Win32Exception or TimeoutException or InvalidOperationException)
 {
     Console.Error.WriteLine($"OctetLedger: {exception.Message}");
     return 1;
@@ -225,6 +227,8 @@ static async Task<int> MonitorAsync(string[] arguments)
     try
     {
         using var cancellation = CreateCancellation();
+        var wake = background ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+        using var stopWatcher = wake is not null ? CollectorTaskManager.WatchStopRequests(wake) : null;
         var retention = new AutomaticRetention();
         if (!quiet) Console.WriteLine($"Collecting every {interval:0.##} seconds. Press Ctrl+C to stop.");
         try
@@ -245,14 +249,9 @@ static async Task<int> MonitorAsync(string[] arguments)
                 {
                     CollectorTaskManager.RecordBackgroundError(exception);
                 }
-                var remaining = TimeSpan.FromSeconds(interval);
-                while (remaining > TimeSpan.Zero && !cancellation.IsCancellationRequested)
-                {
-                    if (background && CollectorTaskManager.StopRequested) return 0;
-                    var delay = remaining < TimeSpan.FromSeconds(1) ? remaining : TimeSpan.FromSeconds(1);
-                    await Task.Delay(delay, cancellation.Token);
-                    remaining -= delay;
-                }
+                var delay = Task.Delay(TimeSpan.FromSeconds(interval), cancellation.Token);
+                if (wake is not null && await Task.WhenAny(delay, wake.Task) == wake.Task) return 0;
+                await delay;
             }
         }
         catch (OperationCanceledException) { }
@@ -463,13 +462,13 @@ static int ManageCollector(string[] arguments)
                 var executable = Environment.ProcessPath;
                 if (string.IsNullOrEmpty(executable) || !string.Equals(Path.GetFileName(executable), "octetledger.exe", StringComparison.OrdinalIgnoreCase))
                 { Console.Error.WriteLine("Install the packaged octetledger.exe first, then run this command."); return 1; }
-                CollectorTaskManager.Install(executable);
-                var installStartup = CollectorTaskManager.Start();
+                var installStartup = CollectorTaskManager.Start(reinstall: true);
                 Console.WriteLine(installStartup == CollectorStartupState.Ready
                     ? $"Automatic collection installed and started (every {OctetLedgerDefaults.CollectionIntervalSeconds} seconds)."
                     : "Automatic collection installed; first collection is still pending.");
                 return 0;
             case "status":
+                CollectorTaskManager.MigratePortableRegistration();
                 var status = CollectorTaskManager.GetStatus();
                 Console.WriteLine($"Collector: {status.State}");
                 if (status.Details is not null) Console.WriteLine($"  {status.Details}");

@@ -24,7 +24,7 @@ if (mode == "fail-install" && installing)
     {
         var profile = Path.Combine(Path.GetDirectoryName(marker)!, "localappdata");
         if (string.Equals(Environment.GetEnvironmentVariable("LOCALAPPDATA"), profile, StringComparison.OrdinalIgnoreCase))
-            File.WriteAllText(Path.Combine(profile, "OctetLedger", "collector.vbs"), "' Incomplete candidate launcher\r\n");
+            File.WriteAllText(Path.Combine(profile, "OctetLedger", "collector-launcher.exe"), "Incomplete candidate launcher");
     }
     Console.Error.WriteLine("Validation fixture rejected collector installation.");
     return 42;

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.12.0
+
+### Collector architecture & VBScript removal
+
+- Completely remove the dependency on VBScript and Windows Script Host. Automatic collection now uses a small native Win32 launcher (4,096 bytes x64, 5,120 bytes ARM64) embedded in `octetledger.exe` and a least-privilege per-user Windows scheduled task.
+- Start the background collector without any terminal window and without inheriting caller stdio handles.
+- Restart the collector automatically after an unexpected termination on the scheduled task's one-minute watchdog check (measured at 59.72 s on x64 and 60.02 s on ARM64). Deliberate `collector stop` requests persist across watchdog checks and logon.
+- Wait for Windows file notifications between samples so deliberate stop requests do not require one-second polling.
+
+### Migration & WinGet portability
+
+- Migrate legacy 0.11.1 startup entries and `.vbs` helper files during in-place ZIP upgrades while preserving SQLite history (schema 6), backups, and settings.
+- Migrate an existing collector registration on first use of the new binary via the default WinGet portable alias while preserving `Zone.Identifier` and deliberate stops.
+
+### Runtime, packaging & qualification
+
+- Update the bundled self-contained runtime to **.NET 10.0.16** (`Microsoft.NETCore.App` 10.0.16) and `Microsoft.Data.Sqlite` 10.0.16 (SQLite 3.54.0).
+- Use standard Deflate at `SmallestSize` compression when supported by the packaging runtime, reducing ZIP sizes compared to v0.11.1 by **3.54%** on x64 (36,858,491 → 35,553,096 bytes) and **3.19%** on ARM64 (36,090,425 → 34,939,867 bytes).
+- Qualified natively on Windows x64 and ARM64 with WSH disabled: 246/246 Release tests, 23/23 installation lifecycle steps on both architectures, and 5/5 migration steps on ARM64 (plus ZIP/WinGet migration verified on x64). Known non-blocking limits: full WinGet client flow and standard-account sign-in/relogon remain unverified on ARM64; rollback to 0.11.1 with VBScript enabled remains unverified.
+
 ## 0.11.1
 
 ### Collector registration for portable package managers

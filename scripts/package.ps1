@@ -55,7 +55,13 @@ try {
         Remove-Item -LiteralPath $checksumPath -Force
     }
 
-    Compress-Archive -Path (Join-Path $packageDirectory '*') -DestinationPath $archivePath
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $level = if ([Enum]::IsDefined([IO.Compression.CompressionLevel], 'SmallestSize')) {
+        [IO.Compression.CompressionLevel]::SmallestSize
+    } else {
+        [IO.Compression.CompressionLevel]::Optimal
+    }
+    [IO.Compression.ZipFile]::CreateFromDirectory($packageDirectory, $archivePath, $level, $false)
     $hash = (Get-Sha256Hex $archivePath).ToLowerInvariant()
     Set-Content -LiteralPath $checksumPath -Value "$hash  $packageName.zip" -Encoding Ascii
 

@@ -53,11 +53,13 @@ public static class CollectorTaskManager
         Encoding.UTF8.GetBytes(Path.GetFullPath(AppDataPaths.DataDirectory).ToUpperInvariant())))[..16];
     private static string CollectorLockName => $@"Local\OctetLedgerCollector.{InstallationId}";
     public static string WatchdogTaskName => $"OctetLedger Watchdog {InstallationId}";
-    public static string WatchdogPath => Path.Combine(AppDataPaths.DataDirectory, "collector-watchdog.vbs");
     internal static readonly TimeSpan CollectionDelayThreshold = TimeSpan.FromMinutes(OctetLedgerDefaults.DelayedCollectionMinutes);
     private static CollectorProcessLock? collectorLock;
-    public static string StartupValueName => $"OctetLedger Collector {InstallationId}";
-    public static string LauncherPath => Path.Combine(AppDataPaths.DataDirectory, "collector.vbs");
+    private const string RunKey = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    private static string LegacyStartupValueName => $"OctetLedger Collector {InstallationId}";
+    private static string LegacyLauncherPath => Path.Combine(AppDataPaths.DataDirectory, "collector.vbs");
+    private static string LegacyWatchdogPath => Path.Combine(AppDataPaths.DataDirectory, "collector-watchdog.vbs");
+    private static string LauncherPath => Path.Combine(AppDataPaths.DataDirectory, "collector-launcher.exe");
     public static string PidPath => Path.Combine(AppDataPaths.DataDirectory, "collector.pid");
     public static string ReadyPath => Path.Combine(AppDataPaths.DataDirectory, "collector.ready");
     public static string StopPath => Path.Combine(AppDataPaths.DataDirectory, "collector.stop");
@@ -83,14 +85,13 @@ public static class CollectorTaskManager
 
     public static CollectorTaskStatus GetStatus()
     {
-        var registered = Run("reg.exe", "query", @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", StartupValueName).ExitCode == 0;
         var launcherExists = File.Exists(LauncherPath);
-        var watchdogInstalled = File.Exists(WatchdogPath) &&
-            Run("schtasks.exe", "/Query", "/TN", WatchdogTaskName).ExitCode == 0;
+        var registered = TaskExists();
+        var watchdogInstalled = launcherExists && registered;
         using var process = TryGetRunningProcess();
         var running = process is not null || IsCollectorLockHeld();
         var consecutiveErrors = ReadConsecutiveErrors();
-        var status = DetermineStatus(registered, launcherExists && watchdogInstalled, running,
+        var status = DetermineStatus(registered, launcherExists, running,
             ReadLastSuccess(), DateTimeOffset.UtcNow, consecutiveErrors) with
         {
             WatchdogInstalled = watchdogInstalled,
@@ -101,28 +102,35 @@ public static class CollectorTaskManager
         return status;
     }
 
-    public static void Install(string executablePath)
+    private static bool TaskExists() => Run("schtasks.exe", "/Query", "/TN", WatchdogTaskName).ExitCode == 0;
+
+    private static void Install(string executablePath)
     {
-        var fullPath = Path.GetFullPath(executablePath);
-        if (!File.Exists(fullPath)) throw new FileNotFoundException("OctetLedger executable was not found.", fullPath);
+        using var resource = System.Reflection.Assembly.GetEntryAssembly()?.GetManifestResourceStream("OctetLedger.CollectorLauncher")
+            ?? throw new InvalidOperationException("Install the packaged Windows executable to register automatic collection.");
+        using var launcher = new MemoryStream();
+        resource.CopyTo(launcher);
+        var bytes = launcher.ToArray();
+        var path = LauncherPath;
+        var localAppData = Path.GetDirectoryName(AppDataPaths.DataDirectory)!;
         Directory.CreateDirectory(AppDataPaths.DataDirectory);
-        var temporaryLauncher = $"{LauncherPath}.tmp";
-        try
+        // Stop the old worker before removing its launcher, including if it was started by the previous WinGet target.
+        if (File.Exists(LegacyLauncherPath) || File.Exists(LegacyWatchdogPath)) StopCore();
+        if (!File.Exists(path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
         {
-            File.WriteAllText(temporaryLauncher, BuildLauncherScript(fullPath));
-            File.Move(temporaryLauncher, LauncherPath, overwrite: true);
+            var staged = $"{path}.{Environment.ProcessId}.tmp";
+            try
+            {
+                File.WriteAllBytes(staged, bytes);
+                File.Move(staged, path, overwrite: true);
+            }
+            finally { File.Delete(staged); }
         }
-        finally
-        {
-            try { if (File.Exists(temporaryLauncher)) File.Delete(temporaryLauncher); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
-        File.WriteAllText(WatchdogPath, BuildWatchdogScript(fullPath));
         var taskFile = Path.Combine(AppDataPaths.DataDirectory, $"watchdog-{Guid.NewGuid():N}.xml");
         try
         {
-            File.WriteAllText(taskFile, BuildWatchdogTaskXml(WatchdogPath, DateTime.UtcNow.AddMinutes(1)), Encoding.Unicode);
+            File.WriteAllText(taskFile, BuildWatchdogTaskXml(path, PreferWinGetAlias(executablePath, localAppData),
+                localAppData, DateTime.UtcNow.AddMinutes(1)), Encoding.Unicode);
             EnsureSuccess(Run("schtasks.exe", "/Create", "/TN", WatchdogTaskName,
                 "/XML", taskFile, "/F"), "register collector watchdog");
         }
@@ -130,29 +138,36 @@ public static class CollectorTaskManager
         {
             File.Delete(taskFile);
         }
-        var result = Run("reg.exe", "add", @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", StartupValueName,
-            "/t", "REG_SZ", "/d", $"wscript.exe //B //Nologo \"{LauncherPath}\"", "/f");
-        EnsureSuccess(result, "register automatic startup");
-        var legacy = Run("reg.exe", "query", @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "OctetLedger Collector");
-        if (legacy.ExitCode == 0 && legacy.Output.Contains(LauncherPath, StringComparison.OrdinalIgnoreCase))
-            Run("reg.exe", "delete", @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "OctetLedger Collector", "/f");
+        RemoveLegacyStartup();
     }
 
-    public static CollectorStartupState Start()
+    private static void RemoveLegacyStartup()
     {
-        using var controlLock = CollectorProcessLock.TryAcquire($"OctetLedgerControl.{InstallationId}");
-        if (controlLock is null) return CollectorStartupState.Pending;
-        var registered = Run("reg.exe", "query", @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", StartupValueName).ExitCode == 0;
-        if (!File.Exists(LauncherPath) || !File.Exists(WatchdogPath) || !registered ||
-            Run("schtasks.exe", "/Query", "/TN", WatchdogTaskName).ExitCode != 0)
-        {
-            var executable = Environment.ProcessPath;
-            if (string.IsNullOrWhiteSpace(executable) || !File.Exists(executable))
-                throw new InvalidOperationException("Collector installation could not be repaired automatically.");
-            Install(executable);
-        }
+        if (Run("reg.exe", "query", RunKey, "/v", LegacyStartupValueName).ExitCode == 0)
+            EnsureSuccess(Run("reg.exe", "delete", RunKey, "/v", LegacyStartupValueName, "/f"), "remove previous collector startup");
+        var legacy = Run("reg.exe", "query", RunKey, "/v", "OctetLedger Collector");
+        if (legacy.ExitCode == 0 && legacy.Output.Contains($"\"{LegacyLauncherPath}\"", StringComparison.OrdinalIgnoreCase))
+            EnsureSuccess(Run("reg.exe", "delete", RunKey, "/v", "OctetLedger Collector", "/f"), "remove previous collector startup");
+        File.Delete(LegacyLauncherPath);
+        File.Delete(LegacyWatchdogPath);
+    }
 
-        TryDeleteStopFile();
+    public static CollectorStartupState Start(bool reinstall = false)
+    {
+        using var control = AcquireControlLock();
+        return StartCore(reinstall, fromWatchdog: false);
+    }
+
+    private static CollectorStartupState StartCore(bool reinstall, bool fromWatchdog)
+    {
+        var executable = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(executable) || !File.Exists(executable))
+            throw new InvalidOperationException("Collector executable could not be located.");
+        if (reinstall || !File.Exists(LauncherPath) || File.Exists(LegacyLauncherPath) ||
+            File.Exists(LegacyWatchdogPath) || (!fromWatchdog && !TaskExists())) Install(executable);
+
+        if (!fromWatchdog) File.Delete(StopPath);
+        var hadPid = File.Exists(PidPath);
         using var existingProcess = TryGetRunningProcess();
         var lastSuccess = ReadLastSuccess();
         if (existingProcess is not null && lastSuccess is not null &&
@@ -162,13 +177,22 @@ public static class CollectorTaskManager
             existingProcess.StartTime.ToUniversalTime(), DateTimeOffset.UtcNow))
         {
             Journal.Record("watchdog_stale_restart", DateTimeOffset.UtcNow);
-            Stop();
-            TryDeleteStopFile();
+            StopCore();
+            File.Delete(StopPath);
         }
-        if (existingProcess is null || existingProcess.HasExited)
+        if ((existingProcess is null || existingProcess.HasExited) && !IsCollectorLockHeld())
         {
-            TryDeleteStopFile();
-            Process.Start(new ProcessStartInfo("wscript.exe", $"//B //Nologo \"{LauncherPath}\"") { UseShellExecute = true })?.Dispose();
+            if (hadPid && existingProcess is null) Journal.Record("collector_exit", DateTimeOffset.UtcNow, "UnexpectedTermination");
+            try
+            {
+                var launch = Run(LauncherPath, executable, Path.GetDirectoryName(AppDataPaths.DataDirectory)!, "worker");
+                if (launch.ExitCode != 0) throw new System.ComponentModel.Win32Exception(launch.ExitCode);
+            }
+            catch (System.ComponentModel.Win32Exception exception)
+            {
+                Journal.Record("launcher_error", DateTimeOffset.UtcNow, "LauncherError", exception.Message);
+                throw new InvalidOperationException($"{DescribeStartupFailure(LogPath, executable)} {exception.Message}", exception);
+            }
         }
         var startup = WaitForStartup(() =>
         {
@@ -190,12 +214,44 @@ public static class CollectorTaskManager
 
     public static void EnsureRunning()
     {
-        // A persistent marker distinguishes deliberate stop/update from a crash.
-        if (StopRequested) return;
-        Start();
+        using var control = CollectorProcessLock.TryAcquire($"OctetLedgerControl.{InstallationId}");
+        if (control is not null && !StopRequested) StartCore(reinstall: false, fromWatchdog: true);
+    }
+
+    public static void MigratePortableRegistration()
+    {
+        if (!OperatingSystem.IsWindows() || AppDataPaths.IsPortable ||
+            (!File.Exists(LegacyLauncherPath) && !File.Exists(LegacyWatchdogPath))) return;
+        var executable = Environment.ProcessPath;
+        var localAppData = Path.GetDirectoryName(AppDataPaths.DataDirectory)!;
+        var alias = GetWinGetAlias(localAppData);
+        if (executable is null || !File.Exists(alias) || !AreSameExecutablePath(alias, executable)) return;
+
+        using var control = AcquireControlLock();
+        if (!File.Exists(LegacyLauncherPath) && !File.Exists(LegacyWatchdogPath)) return;
+        if (StopRequested) Install(executable);
+        else StartCore(reinstall: true, fromWatchdog: false);
+    }
+
+    private static CollectorProcessLock AcquireControlLock()
+    {
+        var name = $"OctetLedgerControl.{InstallationId}";
+        var timer = Stopwatch.StartNew();
+        do
+        {
+            if (CollectorProcessLock.TryAcquire(name) is { } control) return control;
+            Thread.Sleep(100);
+        } while (timer.Elapsed < TimeSpan.FromSeconds(18));
+        throw new TimeoutException("Another collector operation is still in progress.");
     }
 
     public static void Stop()
+    {
+        using var control = AcquireControlLock();
+        StopCore();
+    }
+
+    private static void StopCore()
     {
         Directory.CreateDirectory(AppDataPaths.DataDirectory);
         if (!StopRequested) Journal.Record("stop_requested", DateTimeOffset.UtcNow);
@@ -205,7 +261,6 @@ public static class CollectorTaskManager
         {
             if (IsCollectorLockHeld())
             {
-                File.WriteAllText(StopPath, DateTimeOffset.UtcNow.ToString("O"));
                 for (var attempt = 0; attempt < 150 && IsCollectorLockHeld(); attempt++) Thread.Sleep(100);
                 if (IsCollectorLockHeld())
                     throw new InvalidOperationException("Collector did not stop cleanly and its process identity is unavailable. Sign out or restart Windows before retrying.");
@@ -213,24 +268,22 @@ public static class CollectorTaskManager
             TryDeletePidFile();
             return;
         }
-        File.WriteAllText(StopPath, DateTimeOffset.UtcNow.ToString("O"));
         if (!process.WaitForExit(15000))
         {
             process.Kill(entireProcessTree: true);
-            process.WaitForExit(5000);
+            if (!process.WaitForExit(5000)) throw new TimeoutException("Collector did not exit.");
         }
         TryDeletePidFile();
     }
 
     public static void Uninstall()
     {
-        Stop();
-        if (Run("schtasks.exe", "/Query", "/TN", WatchdogTaskName).ExitCode == 0)
+        using var control = AcquireControlLock();
+        StopCore();
+        if (TaskExists())
             EnsureSuccess(Run("schtasks.exe", "/Delete", "/TN", WatchdogTaskName, "/F"), "remove collector watchdog");
-        if (Run("reg.exe", "query", @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", StartupValueName).ExitCode == 0)
-            EnsureSuccess(Run("reg.exe", "delete", @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", StartupValueName, "/f"), "remove collector startup");
-        if (File.Exists(LauncherPath)) File.Delete(LauncherPath);
-        if (File.Exists(WatchdogPath)) File.Delete(WatchdogPath);
+        RemoveLegacyStartup();
+        File.Delete(LauncherPath);
         TryDeletePidFile();
         TryDeleteReadyFile();
     }
@@ -261,6 +314,29 @@ public static class CollectorTaskManager
     }
 
     public static bool StopRequested => File.Exists(StopPath);
+
+    public static FileSystemWatcher WatchStopRequests(TaskCompletionSource wake)
+    {
+        var watcher = new FileSystemWatcher(AppDataPaths.DataDirectory, Path.GetFileName(StopPath))
+        {
+            NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite
+        };
+        watcher.Created += (_, _) => wake.TrySetResult();
+        watcher.Changed += (_, _) => wake.TrySetResult();
+        watcher.Renamed += (_, _) => wake.TrySetResult();
+        // Exit cleanly if Windows ceases to deliver notifications. The watchdog will restart us if needed.
+        watcher.Error += (_, _) => wake.TrySetResult();
+        try
+        {
+            watcher.EnableRaisingEvents = true;
+            return watcher;
+        }
+        catch
+        {
+            watcher.Dispose();
+            throw;
+        }
+    }
 
     public static void MarkBackgroundReady()
     {
@@ -316,7 +392,6 @@ public static class CollectorTaskManager
             catch (InvalidOperationException) { }
             catch (IOException) { return null; }
             catch (UnauthorizedAccessException) { return null; }
-            TryDeletePidFile();
         }
 
         return null;
@@ -405,13 +480,6 @@ public static class CollectorTaskManager
         catch (UnauthorizedAccessException) { }
     }
 
-    private static void TryDeleteStopFile()
-    {
-        try { if (File.Exists(StopPath)) File.Delete(StopPath); }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
-    }
-
     private static void TryDeleteReadyFile()
     {
         try { if (File.Exists(ReadyPath)) File.Delete(ReadyPath); }
@@ -479,60 +547,20 @@ public static class CollectorTaskManager
                "If your organization blocks the executable, contact your administrator.";
     }
 
-    internal static string BuildLauncherScript(string executablePath)
-    {
-        var escapedPath = executablePath.Replace("\"", "\"\"", StringComparison.Ordinal);
-        return $"""
-            Option Explicit
-            Dim shell, fileSystem, command, exitCode
-            Set shell = CreateObject("Wscript.Shell")
-            shell.Environment("Process")("LOCALAPPDATA") = "{Path.GetDirectoryName(AppDataPaths.DataDirectory)!.Replace("\"", "\"\"", StringComparison.Ordinal)}"
-            Set fileSystem = CreateObject("Scripting.FileSystemObject")
-            command = Chr(34) & "{escapedPath}" & Chr(34) & " monitor --interval {OctetLedgerDefaults.CollectionIntervalSeconds} --quiet --background"
-            Dim stopPath
-            stopPath = "{StopPath.Replace("\"", "\"\"", StringComparison.Ordinal)}"
-            On Error Resume Next
-            Do
-                If fileSystem.FileExists(stopPath) Then Exit Do
-                Err.Clear
-                exitCode = shell.Run(command, 0, True)
-                If Err.Number <> 0 Then
-                    AppendLog "launcher_error", Err.Number
-                    Err.Clear
-                    WScript.Sleep 30000
-                ElseIf exitCode = 3 Then
-                    Exit Do
-                Else
-                    If fileSystem.FileExists(stopPath) Then Exit Do
-                    AppendLog "collector_exit", exitCode
-                    WScript.Sleep 5000
-                End If
-            Loop
+    private static string GetWinGetAlias(string localAppData) =>
+        Path.Combine(localAppData, "Microsoft", "WinGet", "Links", "octetledger.exe");
 
-            Sub AppendLog(kind, code)
-                ' Native logging owns serialization, rotation, record bounds and repeat grouping.
-                ' No launcher path appends directly to a log file.
-                shell.Run Chr(34) & "{escapedPath}" & Chr(34) & " collector log " & kind & " " & CStr(code), 0, True
-            End Sub
-            """;
+    internal static string PreferWinGetAlias(string executable, string localAppData)
+    {
+        var alias = GetWinGetAlias(localAppData);
+        return File.Exists(alias) && AreSameExecutablePath(alias, executable) ? alias : executable;
     }
 
-    private static string BuildWatchdogScript(string executablePath)
-    {
-        var escaped = executablePath.Replace("\"", "\"\"", StringComparison.Ordinal);
-        return $"""
-            Option Explicit
-            Dim shell
-            Set shell = CreateObject("Wscript.Shell")
-            shell.Environment("Process")("LOCALAPPDATA") = "{Path.GetDirectoryName(AppDataPaths.DataDirectory)!.Replace("\"", "\"\"", StringComparison.Ordinal)}"
-            WScript.Quit shell.Run(Chr(34) & "{escaped}" & Chr(34) & " collector ensure", 0, True)
-            """;
-    }
-
-    internal static string BuildWatchdogTaskXml(string watchdogPath, DateTime start)
+    internal static string BuildWatchdogTaskXml(string launcher, string executable, string localAppData, DateTime start)
     {
         var user = System.Security.SecurityElement.Escape($"{Environment.UserDomainName}\\{Environment.UserName}");
-        var arguments = System.Security.SecurityElement.Escape($"//B //Nologo \"{watchdogPath}\"");
+        var command = System.Security.SecurityElement.Escape(launcher);
+        var arguments = System.Security.SecurityElement.Escape($"\"{executable}\" \"{Path.TrimEndingDirectorySeparator(localAppData)}\"");
         return $"""
             <?xml version="1.0" encoding="utf-16"?>
             <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -551,7 +579,7 @@ public static class CollectorTaskManager
                 <StartWhenAvailable>true</StartWhenAvailable><RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
                 <Enabled>true</Enabled><Hidden>true</Hidden><ExecutionTimeLimit>PT2M</ExecutionTimeLimit>
               </Settings>
-              <Actions Context="User"><Exec><Command>wscript.exe</Command><Arguments>{arguments}</Arguments></Exec></Actions>
+              <Actions Context="User"><Exec><Command>{command}</Command><Arguments>{arguments}</Arguments></Exec></Actions>
             </Task>
             """;
     }
