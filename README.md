@@ -98,10 +98,11 @@ See [docs/unix-install.md](docs/unix-install.md) for complete verification, inst
 ### Shared Engine (`OctetLedger.Core`)
 
 `OctetLedger.Core` (MIT license) is packaged alongside each release as `OctetLedger.Core.<version>.nupkg`
-(single dependency: `Microsoft.Data.Sqlite` 10.0.16, SQLite schema v6 unchanged from v0.12.0). Downstream
-applications (including GPL-3.0 projects such as Octelyo) can consume an exact version via a pinned Git
-submodule or the local `.nupkg` while keeping `LICENSE` and copyright notices intact. See
-[docs/architecture-v0.13.0.md](docs/architecture-v0.13.0.md).
+(single dependency: `Microsoft.Data.Sqlite` 10.0.16, SQLite schema v7 with compact storage and
+additive shared query APIs). Downstream applications (including GPL-3.0 projects such as Octelyo) can
+consume an exact version via a pinned Git submodule or the local `.nupkg` while keeping `LICENSE` and
+copyright notices intact. See [docs/architecture-v0.14.0.md](docs/architecture-v0.14.0.md) and
+[docs/octelyo-integration-v0.14.0.md](docs/octelyo-integration-v0.14.0.md).
 
 ## How to read the numbers
 
@@ -299,9 +300,24 @@ that could be interpreted as spreadsheet formulas are prefixed with an apostroph
 
 To upgrade an existing ZIP installation manually, extract the new ZIP and run `install.cmd` in
 the same Windows user profile. The installer keeps the database and settings in
-`%LOCALAPPDATA%\OctetLedger`. OctetLedger 0.12.0 retains SQLite schema 6 (compatible with 0.11.1,
-0.11.0, and 0.10.1) and migrates older supported databases, including those created by 0.3.0. Keep a
-backup before upgrading. Both 0.3.0 and 0.10.1 support `octetledger database backup <backup-path>`.
+`%LOCALAPPDATA%\OctetLedger`. OctetLedger 0.14.0 migrates supported databases (v1–v6) automatically
+and transactionally to SQLite schema 7, creating a verified pre-migration backup
+(`<db>.pre-v<X>-to-v7.bak`). Older binaries cannot open a schema 7 database; rolling back to an
+earlier version requires restoring the compatible backup.
+
+After migration, the physical database file size may not decrease immediately because SQLite keeps
+freed pages for reuse. To reclaim unused disk space immediately, close any other processes using
+the database, ensure sufficient free disk space, keep the pre-migration backup, and run:
+
+```text
+octetledger collector stop
+octetledger db vacuum
+octetledger db check
+octetledger collector start
+```
+
+(`database` is also accepted in place of `db`.) Both 0.3.0 and 0.10.1+ support
+`octetledger database backup <backup-path>` / `database export <backup-path>`.
 
 Run `octetledger update check` to query the latest stable GitHub release. `octetledger update
 install` downloads the package for the current x64 or ARM64 architecture, applies a body timeout
@@ -397,8 +413,8 @@ See the full [Privacy Policy](PRIVACY.md).
 ## Roadmap
 
 See the official [OctetLedger Roadmap (v0.13.0 to v1.0.0)](docs/ROADMAP.md) for the current
-release baseline, planned milestones, versioning policy, permanent priorities, and architectural
-constraints.
+release baseline (v0.14.0), planned milestones (next: v0.15.0 native platform integration),
+versioning policy, permanent priorities, and architectural constraints.
 
 ## License
 

@@ -1,102 +1,120 @@
-# OctetLedger v0.14.0 — Architecture stockage v7, API de requêtes et fiabilité réseau
+# OctetLedger v0.14.0 — Storage v7 Architecture, Query APIs, and Network Reliability
 
-> Statut : **M2 qualifiée nativement sur 6/6 architectures** (commit `0c85472`, GitHub Actions [`52512997092`](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52512997092) ; non publiée, en attente de l'autorisation M3).
+> Status: **Released** on December 29, 2026 (qualified code commit `0c85472`, GitHub Actions run [`52512997092`](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52512997092), release [`v0.14.0`](https://github.com/Roman-Cuisset/octet-ledger/releases/tag/v0.14.0)).
 
-## 1. Résumé des choix d'architecture
+## 1. Architecture Summary
 
-### Stockage SQLite — Schéma v7 (`application_id = OLDG`, `user_version = 7`)
+### SQLite Storage — Schema v7 (`application_id = OLDG`, `user_version = 7`)
 
-Le diagnostic du schéma v6 a montré que chaque intervalle mesuré écrivait une ligne complète (~240–260 o avec B-tree de table + autoindex PK + index temporel), répétant un GUID texte de ~38 o et un horodatage ISO-8601 texte de 33 o pour chaque interface et chaque minute, y compris lorsque le trafic était nul (~60 % des lignes dans le profil d'endurance rapporté par Octelyo).
+Analysis of schema v6 showed that every measured interval wrote a full row (~240–260 bytes including table B-tree, primary-key autoindex, and time index), repeating a ~38-byte GUID string and a 33-byte ISO-8601 timestamp string for every interface and every minute — including genuinely measured zero-traffic intervals (~60% of rows in the endurance profile reported by Octelyo).
 
-Architecture retenue :
-1. **`adapter_state`** conserve `interface_id TEXT PRIMARY KEY` et ajoute `adapter_key INTEGER NOT NULL UNIQUE` (clé entière compacte attribuée de manière déterministe).
-2. **`traffic_minute`** (`WITHOUT ROWID`) ne stocke que les intervalles positifs (`bytes_received > 0 OR bytes_sent > 0`), indexés par `(adapter_key, minute_epoch)` (epoch Unix entier en secondes) + index `ix_traffic_minute_time(minute_epoch)`.
-3. **`traffic_zero_span`** (`WITHOUT ROWID`) compresse par plages (RLE) les intervalles consécutifs **réellement mesurés à zéro** par interface, bornés à **1 heure UTC** (`55 s <= durée <= 90 s`, `longest_interval_seconds <= 90 s`). Les intervalles isolés ou après interruption (`> 90 s`) restent non fusionnés afin de préserver leur durée exacte et la distinction avec une absence de mesure.
-4. **`traffic_archive_day`** (`WITHOUT ROWID`) passe à `(adapter_key, day_epoch)` avec index `ix_traffic_archive_day_time(day_epoch)`.
-5. **`collection_sample`** remplace `captured_utc` texte par `captured_epoch_ms INTEGER NOT NULL` + index `ix_collection_sample_time(captured_epoch_ms)`.
-6. **`collection_state`**, **`collection_gap`**, **`collection_archive_day`** et **`application_traffic_hour`** sont conservés inchangés.
+Adopted design:
 
-### Options étudiées et écartées
+1. **`adapter_state`** retains `interface_id TEXT PRIMARY KEY` and adds `adapter_key INTEGER NOT NULL UNIQUE` (compact integer key assigned deterministically).
+2. **`traffic_minute`** (`WITHOUT ROWID`) stores only positive intervals (`bytes_received > 0 OR bytes_sent > 0`), keyed by `(adapter_key, minute_epoch)` (integer Unix epoch seconds) with index `ix_traffic_minute_time(minute_epoch)`.
+3. **`traffic_zero_span`** (`WITHOUT ROWID`) run-length encodes contiguous intervals **genuinely measured at zero** per interface, bounded to **1 UTC hour** (`55 s <= duration <= 90 s`, `longest_interval_seconds <= 90 s`). Isolated intervals or intervals after interruptions (`> 90 s`) remain unmerged to preserve exact duration and distinguish them from unmeasured time.
+4. **`traffic_archive_day`** (`WITHOUT ROWID`) uses `(adapter_key, day_epoch)` with index `ix_traffic_archive_day_time(day_epoch)`.
+5. **`collection_sample`** replaces text `captured_utc` with `captured_epoch_ms INTEGER NOT NULL` and index `ix_collection_sample_time(captured_epoch_ms)`.
+6. **`collection_state`**, **`collection_gap`**, **`collection_archive_day`**, and **`application_traffic_hour`** remain unchanged.
 
-- **Stockage clairsemé pur (suppression des zéros sans couverture)** : écarté — impossible de distinguer un trafic réellement mesuré à 0 d'une période non mesurée, déconnectée ou interrompue.
-- **Compression RLE multi-jours sans borne horaire** : écarté — complique les agrégations horaires/journalières locales et les frontières DST/rétention sans gain significatif face au bornage par heure UTC (~0,4 Mio pour 6 interfaces inactives sur 90 jours).
-- **Changement forcé de `journal_mode` vers `WAL` par défaut** : écarté — risque de régression sur la sauvegarde/restauration simple fichier et les lecteurs externes existants ; `DELETE` reste le mode par défaut, et `RunMaintenance` exécute `wal_checkpoint(PASSIVE)` uniquement si une base est déjà en mode `WAL`.
-- **`VACUUM` automatique après rétention ou migration** : écarté — opération bloquante et coûteuse en écritures disque ; SQLite réutilise automatiquement les pages libérées. `octetledger db vacuum` reste disponible à la demande.
-- **Déduplication fondée sur l'adresse MAC** : écarté — peut fusionner à tort des interfaces légitimes ou distinctes.
+### Considered and Rejected Alternatives
 
-## 2. Sémantique impérative des mesures
+- **Pure sparse storage (dropping zero rows without coverage)**: rejected because it cannot distinguish measured zero traffic from unmeasured, disconnected, or interrupted periods.
+- **Multi-day RLE without hourly boundaries**: rejected because it complicates local hourly/daily aggregations and DST/retention cutoffs without meaningful savings over 1-hour UTC spans (~0.4 MiB for 6 idle interfaces over 90 days).
+- **Forcing `journal_mode = WAL` by default**: rejected to avoid regressions on single-file backup/restore workflows and external readers; `DELETE` remains the default, and `RunMaintenance` runs `wal_checkpoint(PASSIVE)` only when a database is already in `WAL` mode.
+- **Automatic `VACUUM` after retention or migration**: rejected because it is blocking and write-intensive; SQLite automatically reuses freed pages. Explicit compaction remains available via `octetledger db vacuum`.
+- **MAC-address-based deduplication**: rejected because it can wrongly merge legitimate or distinct interfaces.
 
-| État | Représentation v7 |
+## 2. Mandatory Measurement Semantics
+
+| State | v7 Representation |
 |---|---|
-| Trafic mesuré positif | Ligne dans `traffic_minute` (`bytes_received > 0 OR bytes_sent > 0`) |
-| Trafic mesuré nul | Plage explicite dans `traffic_zero_span` (`interval_count`, `total_interval_seconds`, `longest_interval_seconds`) + comptage dans `collection_sample` |
-| Interface déconnectée | `collection_gap` (`reason = 'interface_not_up'`) + `last_observed_active = 0` |
-| Interface disparue/exclue | `collection_gap` (`interface_not_observed` / `interface_excluded`) |
-| Interruption / veille | `collection_gap` (`unknown_collection_gap`) ; plage zéro > 90 s jamais fusionnée |
-| Changement d'identité/type | `collection_gap` (`interface_identity_changed`) + ré-initialisation de la référence |
-| Compteur négatif/invalide | `collection_gap` (`counter_unavailable`) + ré-initialisation |
-| Période antérieure / non suivie | `collection_gap` synthétisé (`unknown_coverage`) |
+| Positive measured traffic | Row in `traffic_minute` (`bytes_received > 0 OR bytes_sent > 0`) |
+| Zero measured traffic | Explicit span in `traffic_zero_span` (`interval_count`, `total_interval_seconds`, `longest_interval_seconds`) + count in `collection_sample` |
+| Disconnected interface | `collection_gap` (`reason = 'interface_not_up'`) + `last_observed_active = 0` |
+| Missing/excluded interface | `collection_gap` (`interface_not_observed` / `interface_excluded`) |
+| Interruption / sleep | `collection_gap` (`unknown_collection_gap`); intervals `> 90 s` are never merged |
+| Identity/type change | `collection_gap` (`interface_identity_changed`) + rebaseline |
+| Negative/invalid counter | `collection_gap` (`counter_unavailable`) + rebaseline |
+| Prior / untracked period | Synthesized `collection_gap` (`unknown_coverage`) |
 
-Aucune absence de ligne n'est jamais interprétée comme un trafic nul.
+Missing rows are never interpreted as zero traffic.
 
-## 3. Migration et compatibilité descendante
+## 3. Migration and Backward Compatibility
 
-La migration depuis les schémas officiellement supportés (`v1` à `v6`) vers `v7` est déclenchée à l'ouverture de `TrafficStore` :
+Opening any supported schema (`v1`–`v6`) triggers automatic migration to `v7` in `TrafficStore`:
 
-1. Vérification préalable de `user_version` et `application_id` (`OLDG`). Une base `> 7` est immédiatement refusée sans aucune modification (y compris sans toucher au mode journal).
-2. Vérification de l'espace disque libre disponible (`max(2 × (taille_db + taille_wal), 1 Mio)`).
-3. Sauvegarde cohérente préalable via `SqliteConnection.BackupDatabase` (compatible WAL) vers `<db>.pre-v<X>-to-v7.bak`, vérifiée par `TrafficDatabaseSchema.Validate` avant remplacement atomique du fichier temporaire.
-4. Migration intégrale dans une seule transaction `IMMEDIATE` (`foreign_keys = OFF` le temps de la reconstruction de `adapter_state`, réactivé et contrôlé par `PRAGMA foreign_key_check` après commit).
-5. Vérification **avant/après** dans la même transaction des totaux `SUM(bytes_received)`, `SUM(bytes_sent)`, du nombre total d'intervalles (`COUNT(*) + SUM(interval_count)`), de la somme de `interval_seconds`, du maximum de `longest_interval_seconds` et des archives. Tout écart déclenche un rollback complet.
-6. Aucune information absente des anciennes bases n'est fabriquée rétroactivement.
+1. Validates `user_version` and `application_id` (`OLDG`). Databases with `user_version > 7` are refused immediately without modification (including without changing journal mode).
+2. Validates referential integrity (rejects orphaned references before creating any backup).
+3. Verifies free disk space (`max(2 × (db_size + wal_size), 1 MiB)`).
+4. Creates a consistent, WAL-compatible pre-migration backup via `SqliteConnection.BackupDatabase` at `<db>.pre-v<X>-to-v7.bak`, validated with `TrafficDatabaseSchema.Validate` before atomic placement.
+5. Migrates inside a single `IMMEDIATE` transaction (`foreign_keys = OFF` while rebuilding `adapter_state`, re-enabled and verified with `PRAGMA foreign_key_check` after commit).
+6. Verifies **before/after** totals in the same transaction: `SUM(bytes_received)`, `SUM(bytes_sent)`, total interval count (`COUNT(*) + SUM(interval_count)`), total `interval_seconds`, maximum `longest_interval_seconds`, and daily archives. Any discrepancy triggers a full rollback.
+7. Never fabricates missing historical information retroactively.
 
-**Retour arrière** : `OctetLedger` v0.13.0 refuse d'ouvrir ou d'écrire dans une base v7 (`user_version = 7 > 6`). Pour revenir à v0.13.0 après migration, il faut restaurer le fichier `.pre-v6-to-v7.bak` (les mesures collectées après la migration ne sont pas rétro-converties).
+**Rollback**: `OctetLedger` v0.13.0 and earlier **refuse** to open a v7 database (`user_version = 7 > 6`). Downgrading requires restoring the compatible `.pre-v<X>-to-v7.bak` backup (traffic recorded after migration is not retro-converted).
 
-## 4. Fiabilité du moteur réseau
+**Explicit disk space reclamation**: migration does not run `VACUUM` automatically. Freed pages are reused by SQLite automatically; to reclaim disk space immediately:
 
-- **Linux / SR-IOV (`IFLA_MASTER` + `IFF_SLAVE`)** :
-  - `LinuxNetlinkParser` expose désormais `IsSlave` (`IFF_SLAVE = 0x0800`).
-  - `ReadViaProcNetDev` résout désormais le lien symbolique `/sys/class/net/<if>/master`.
-  - `NetworkInterfaceClassifier.ApplyBoundaryPolicy` exclut des totaux physiques par défaut une interface esclave dont le `MasterInterfaceName` correspond à une interface physique comptée (cas Azure/Hyper-V `enP* -> eth0` observé en CI v0.13.0), tout en préservant les interfaces physiques rattachées à un bridge (`br0`, `docker0`) ou un bond (`bond0`). Les mesures individuelles restent accessibles par sélection explicite.
-  - `NetworkInterfaceSelector.SelectPrimary(IEnumerable<NetworkInterfaceSample>, ...)` applique cette même politique.
-- **macOS (`getifaddrs` + `sysctl IFMIB_IFDATA`)** :
-  - Vérification de `sdl_len >= 6` avant lecture de `sdl_index` / `sdl_type`.
-  - `scripts/probes/macos_ifmib_check.c` vérifie explicitement les tailles/offsets attendus et retourne un code non nul en cas d'écart ABI.
-  - Validation unitaire > 4 Gio (test simulé > 1 Tio) sans troncature ; la validation native > 4 Gio en trafic réel reste à exécuter pendant la M2.
-- **Multi-VPN** : ajout d'une limitation explicite lorsque plusieurs interfaces VPN/tunnel sont simultanément actives pour signaler le risque de chevauchement (VPN imbriqués / split tunnel).
-- **Continuité de collecte** : détection des changements de type sous un même identifiant (`Ethernet <-> Tunnel/Loopback`) et des compteurs négatifs dans `TrafficStore.CollectFrame`.
-- **Restauration SQLite POSIX** : en plus du verrou exclusif `flock` (`FileShare.None`) et de la récupération WAL contrôlée, une sonde SQLite non mutante (`BEGIN EXCLUSIVE; ROLLBACK;`) détecte les transactions SQLite actives (lecture ou écriture) sur les fichiers ayant un en-tête SQLite valide. **Limite réelle OS** : sur POSIX, `rename()` ne peut pas détecter ni bloquer un processus externe tiers maintenant un descripteur SQLite *inactif* sans transaction en cours.
+```text
+octetledger collector stop
+octetledger db vacuum
+octetledger db check
+octetledger collector start
+```
 
-## 5. Résultats de benchmarks M1 (Windows x64, .NET 10.0.16, données synthétiques déterministes)
+(`database` is also accepted in place of `db`.) Close any other processes using the database, verify free disk space, and retain the pre-migration backup until validation succeeds.
 
-| Scénario | Taille v0.13.0 | Taille v0.14.0 | Gain taille | `total-report` v0.13.0 | `total-report` v0.14.0 |
+## 4. Network Engine Reliability
+
+- **Linux / SR-IOV (`IFLA_MASTER` + `IFF_SLAVE`)**:
+  - `LinuxNetlinkParser` exposes `IsSlave` (`IFF_SLAVE = 0x0800`).
+  - `ReadViaProcNetDev` resolves `/sys/class/net/<if>/master`.
+  - `NetworkInterfaceClassifier.ApplyBoundaryPolicy` excludes slave interfaces whose `MasterInterfaceName` is a counted physical interface from default physical totals (such as Azure/Hyper-V `enP* -> eth0`), while preserving physical interfaces attached to bridges (`br0`, `docker0`) or bonds (`bond0`). Individual counters remain accessible via explicit selection.
+  - `NetworkInterfaceSelector.SelectPrimary(IEnumerable<NetworkInterfaceSample>, preferredInterfaceId)` applies the same boundary policy.
+- **macOS (`getifaddrs` + `sysctl IFMIB_IFDATA`)**:
+  - Validates `sdl_len >= 6` before reading `sdl_index` / `sdl_type`.
+  - `scripts/probes/macos_ifmib_check.c` enforces explicit ABI size/offset assertions and exits non-zero on mismatch.
+  - 64-bit parsing beyond 4 GiB (simulated > 1 TiB) is covered by unit tests without truncation.
+- **Multi-VPN**: documents the overlapping-traffic limitation when multiple VPN/tunnel interfaces are active concurrently.
+- **Collection continuity**: detects interface type changes under the same ID (`Ethernet <-> Tunnel/Loopback`) and negative counter readings in `TrafficStore.CollectFrame`.
+- **POSIX SQLite restore locking**: combines exclusive `flock` (`FileShare.None`) and controlled WAL recovery with a non-mutating SQLite lock probe (`PRAGMA busy_timeout = 0;`, `BEGIN EXCLUSIVE;`, `ROLLBACK;` executed as separate commands) on files with a valid SQLite header.
+
+## 5. Reproducible Synthetic Benchmark Results (Windows x64, .NET 10.0.16)
+
+> These numbers are **reproducible synthetic benchmark results** generated by `tests/OctetLedger.Benchmarks`, not universal guarantees. Actual storage and latency depend on interface activity, retention settings, and hardware.
+
+| Scenario | v0.13.0 Size | v0.14.0 Size | Size Change | `total-report` v0.13.0 | `total-report` v0.14.0 |
 |---|---:|---:|---:|---:|---:|
-| `octelyo-profile-4d-10if` (4 actives, 6 inactives, 4 j) | 14,27 Mio | **1,65 Mio** | -88,4 % | 458,9 ms | **49,4 ms** |
-| `all-idle-7d-10if` (0 active, 10 inactives, 7 j) | 24,75 Mio | **0,52 Mio** | -97,9 % | 730,0 ms | **4,3 ms** |
-| `active-30d-1if` (100 % active, 1 if, 30 j) | 14,32 Mio | **4,00 Mio** | -72,1 % | 117,4 ms | **38,8 ms** |
-| `mixed-vpn-30d-5if` (intermittent + VPN, 30 j) | 50,10 Mio | **3,62 Mio** | -92,8 % | 734,2 ms | **43,0 ms** |
-| `octelyo-90d-10if-raw` (4 actives, 6 inactives, 90 j) | 321,59 Mio | **35,31 Mio** | -89,0 % | 5 816,5 ms | **409,0 ms** |
-| `mixed-30d-20if` (5 actives, 15 inactives, 30 j) | 209,07 Mio | **15,16 Mio** | -92,7 % | 14 415,0 ms | **246,7 ms** |
-| `retained-1y-10if` (90 j bruts + 275 j archivés) | 322,16 Mio | **35,50 Mio** | -89,0 % | 7 565,0 ms | **390,8 ms** |
-| `retained-5y-10if` (90 j bruts + 1 735 j archivés) | 325,11 Mio | **36,48 Mio** | -88,8 % | 15 082,5 ms | **476,0 ms** |
+| `octelyo-profile-4d-10if` (4 active, 6 idle, 4 d) | 14.27 MiB | **1.65 MiB** | -88.4% | 458.9 ms | **49.4 ms** |
+| `all-idle-7d-10if` (0 active, 10 idle, 7 d) | 24.75 MiB | **0.52 MiB** | -97.9% | 730.0 ms | **4.3 ms** |
+| `active-30d-1if` (100% active, 1 if, 30 d) | 14.32 MiB | **4.00 MiB** | -72.1% | 117.4 ms | **38.8 ms** |
+| `mixed-vpn-30d-5if` (intermittent + VPN, 30 d) | 50.10 MiB | **3.62 MiB** | -92.8% | 734.2 ms | **43.0 ms** |
+| `octelyo-90d-10if-raw` (4 active, 6 idle, 90 d) | 321.59 MiB | **35.31 MiB** | -89.0% | 5,816.5 ms | **409.0 ms** |
+| `mixed-30d-20if` (5 active, 15 idle, 30 d) | 209.07 MiB | **15.16 MiB** | -92.7% | 14,415.0 ms | **246.7 ms** |
+| `retained-1y-10if` (90 d raw + 275 d archived) | 322.16 MiB | **35.50 MiB** | -89.0% | 7,565.0 ms | **390.8 ms** |
+| `retained-5y-10if` (90 d raw + 1,735 d archived) | 325.11 MiB | **36.48 MiB** | -88.8% | 15,082.5 ms | **476.0 ms** |
 
-Exactitude vérifiée (`exact = True`) sur 100 % des scénarios. Migration synthétique v6 → v7 (57 600 lignes, 4 j, 10 interfaces) : **2,26 s**, sauvegarde temporaire 14,27 Mio, taille après migration sans `VACUUM` 15,55 Mio (dont ~13,9 Mio de pages libres réutilisables immédiatement par SQLite), totaux exacts.
+All 13 benchmark scenarios verified exact (`exact = True`). On a synthetic v6 → v7 migration (57,600 rows, 4 d, 10 interfaces): `2.26 s`, temporary backup `14.27 MiB`, post-migration size without `VACUUM` `15.55 MiB` (~13.9 MiB free pages reusable immediately by SQLite), exact totals.
 
-Nouvelles API de consultation sur la base 5 ans (36,48 Mio) :
-- `GetHistoryBounds()` : **2,56 ms** (1,7 Kio alloués)
-- `GetCollectionStatus()` : **0,71 ms** (2,1 Kio alloués)
-- `ReadBucketsRange` (1 interface, 1 jour, sans zéros) : **6,39 ms** (226,5 Kio alloués vs 4 761 Kio en v0.13.0)
+New query APIs on the 5-year database (`36.48 MiB`):
+- `GetHistoryBounds()`: **2.56 ms** (`1.7 KiB` allocated)
+- `GetCollectionStatus()`: **0.71 ms** (`2.1 KiB` allocated)
+- `ReadBucketsRange` (1 interface, 1 day, excluding zeros): **6.39 ms** (`226.5 KiB` allocated vs. `4,761 KiB` in v0.13.0)
 
-## 6. Résultats de qualification native M2 et limites résiduelles
+Explicit compaction (`VACUUM`) on a synthetic 10-day / 10-interface v6 database (`35.64 MiB`, `144,000` rows): migration produces `38.76 MiB` (`8,906` free pages / `34.79 MiB` reusable) in `8.84 s`; `octetledger db vacuum` shrinks the file to **`3.64 MiB`** (`-89.8%` vs. v6) in `0.29 s` with `0` free pages and exact integrity.
 
-- **Correctifs découverts et corrigés pendant la M2** :
-  1. Validation référentielle des orphelins déplacée **avant** la sauvegarde préalable dans `TrafficDatabaseSchema.Initialize` (rejet rapide `InvalidDataException` sans écrire de `.bak` inutile).
-  2. Gestion des ouvertures/migrations concurrentes (`CreatePreMigrationBackup` réutilise une sauvegarde valide existante et évite la course `File.Move(..., overwrite: false)`).
-  3. Lecture de l'en-tête SQLite directement sur le `FileStream` `guard` déjà ouvert pour éviter l'auto-conflit `flock` sous Linux.
-  4. Exécution séparée de `PRAGMA busy_timeout = 0;`, `BEGIN EXCLUSIVE;` et `ROLLBACK;` (`Microsoft.Data.Sqlite` `ExecuteNonQuery()` pouvait s'arrêter après la ligne retournée par `PRAGMA`).
-  5. Libération temporaire du verrou `flock` `guard` autour de la sonde `ProbePosixSqliteLock` pour éviter l'auto-conflit `libsqlite3` sur macOS Darwin (ré-acquis immédiatement avant `File.Replace`).
-- **Compaction explicite (`VACUUM`)** : sur une base synthétique v6 de 10 jours / 10 interfaces (`35,64 Mio`, `144 000` lignes), la migration produit `38,76 Mio` (`8 906` pages libres / `34,79 Mio` réutilisables) en `8,84 s`, et `octetledger db vacuum` réduit le fichier à **`3,64 Mio`** (`-89,8 %` vs v6) en `0,29 s` avec `0` page libre et intégrité exacte.
-- **Limites résiduelles documentées** :
-  - **macOS > 4 Gio en trafic réel** : sonde ABI validée nativement (`MACOS_ABI_OK=1` sur Intel et Apple Silicon) et parsing 64 bits > 1 Tio validé par tests unitaires ; les runners CI n'ont transféré que ~111 Mio sur `en0`.
-  - **Restauration POSIX** : refuse les transactions SQLite actives (lecture/écriture) et verrous `flock`, mais POSIX ne bloque pas `rename()` contre une connexion externe tiers *inactive* et conserve une fenêtre TOCTOU théorique entre la sonde et le `File.Replace`.
-  - **Listing CLI `octetledger interfaces`** : affiche intentionnellement les compteurs individuels de `eth0` et de l'esclave SR-IOV `enP*` (parité avec `ip link`) ; la déduplication SR-IOV s'applique dans `NetworkInterfaceClassifier.ApplyBoundaryPolicy(samples)` et `NetworkInterfaceSelector.SelectPrimary(samples)`.
+## 6. Native Qualification Summary and Residual Limitations
+
+Qualified natively across all six platforms in GitHub Actions run [`52512997092`](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52512997092) (commit `0c85472`):
+- 1,801 passing tests, 0 failures, 8 Windows-only tests skipped on Unix.
+- 13 exact benchmark scenarios.
+- Formatting clean (`dotnet format --verify-no-changes`).
+- Fixes landed during M2 qualification: orphan validation before backup, concurrent migration backup reuse, reading SQLite header from the existing `guard` stream on Linux, executing `PRAGMA busy_timeout = 0;`, `BEGIN EXCLUSIVE;`, and `ROLLBACK;` as separate commands, and temporarily releasing `flock` around Darwin `libsqlite3` lock probes.
+
+**Residual limitations**:
+- **macOS > 4 GiB live traffic**: ABI probe verified natively (`MACOS_ABI_OK=1` on Intel and Apple Silicon) and 64-bit parsing > 1 TiB verified by unit tests; CI runners only transferred ~111 MiB on `en0`.
+- **POSIX restore locking**: rejects active SQLite transactions (read/write) and `flock` locks, but POSIX cannot block `rename()` against an *idle* third-party SQLite connection without an active transaction, and a theoretical TOCTOU window remains between the probe and `File.Replace`.
+- **CLI `octetledger interfaces` listing**: intentionally displays individual counters for `eth0` and SR-IOV slave `enP*` (parity with `ip link`); SR-IOV deduplication applies in `NetworkInterfaceClassifier.ApplyBoundaryPolicy(samples)` and `NetworkInterfaceSelector.SelectPrimary(samples)`.
+- **Multiple simultaneous VPNs**: overlapping traffic remains a documented limitation when multiple VPN/tunnel interfaces are active concurrently.
+- **Unix automatic in-place updates**: `update install` and `rollback` remain Windows-only (planned for v0.15.0).

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.14.0 (Unreleased — M1 local)
+## 0.14.0
 
 ### Storage efficiency & SQLite schema v7
 
@@ -26,10 +26,12 @@
 - **Continuity**: rebaseline with explicit `interface_identity_changed` and `counter_unavailable` gaps on ID/type changes or negative counter readings.
 - **POSIX restore locking**: add non-mutating SQLite `BEGIN EXCLUSIVE; ROLLBACK;` lock probe alongside `flock` (`FileShare.None`) when the destination has a valid SQLite header.
 
-### Benchmarks & documentation
+### Benchmarks, qualification & documentation
 
-- Add reproducible benchmark harness (`tests/OctetLedger.Benchmarks`) comparing v0.13.0 vs v0.14.0 across 1–20 interfaces and 4d–5y histories, plus synthetic v6-to-v7 migration benchmark.
-- Add `docs/architecture-v0.14.0.md` and `docs/octelyo-integration-v0.14.0.md`.
+- Add reproducible benchmark harness (`tests/OctetLedger.Benchmarks`) comparing v0.13.0 vs v0.14.0 across 1–20 interfaces and 4d–5y histories, plus synthetic v6-to-v7 migration benchmark (72.1%–97.9% smaller SQLite databases across tested synthetic scenarios; not a universal guarantee).
+- Qualified natively across all six platforms (`win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`) in GitHub Actions run `52512997092` (commit `0c85472`): 1,801 passing tests, 0 failures, 8 Windows-only tests skipped on Unix, 13 exact benchmark scenarios, formatting clean, and schema v7 migration verified.
+- Note on migration and disk space: v1–v6 databases migrate automatically with a verified `.pre-v<X>-to-v7.bak` backup. Older binaries cannot open schema v7 databases (restore the backup to downgrade). Physical file size may not shrink immediately until explicit compaction (`octetledger collector stop`, `octetledger db vacuum`, `octetledger db check`, `octetledger collector start`).
+- Add `docs/architecture-v0.14.0.md`, `docs/octelyo-integration-v0.14.0.md`, and `docs/release-notes/v0.14.0.md`.
 
 ## 0.13.0
 

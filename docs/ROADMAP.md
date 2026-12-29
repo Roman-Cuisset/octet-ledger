@@ -2,12 +2,12 @@
 
 ## 1. Introduction
 
-This document defines the official roadmap for **OctetLedger** from the current stable release (**v0.13.0**) through the first major stable release (**v1.0.0**).
+This document defines the official roadmap for **OctetLedger** from **v0.13.0** through the first major stable release (**v1.0.0**).
 
 It serves as the single reference for planned scope, versioning policy, permanent priorities, architectural constraints, and development organization. Planned features described here are **not yet available** unless explicitly marked as released.
 
 - **Official repository**: <https://github.com/Roman-Cuisset/octet-ledger>
-- **Current stable release**: [v0.13.0](https://github.com/Roman-Cuisset/octet-ledger/releases/tag/v0.13.0) (commit `0670772ed9b70cbbe076fef65366a7efd21f3bc3`, released December 24, 2026)
+- **Current stable release**: [v0.14.0](https://github.com/Roman-Cuisset/octet-ledger/releases/tag/v0.14.0) (qualified commit `0c85472`, released December 29, 2026)
 
 ## 2. Project Vision
 
@@ -46,8 +46,8 @@ It maintains a distinct, focused identity:
 | Version | Theme | Status |
 |---|---|---|
 | [v0.13.0](#v0130--cross-platform-foundation) | Cross-platform foundation | Released (December 24, 2026) |
-| [v0.14.0](#v0140--network-engine-reliability-storage-efficiency-and-query-apis) | Network engine reliability, storage efficiency, and query APIs | Planned (next release) |
-| [v0.15.0](#v0150--native-platform-integration) | Native platform integration | Planned |
+| [v0.14.0](#v0140--network-engine-reliability-storage-efficiency-and-query-apis) | Network engine reliability, storage efficiency, and query APIs | Released (December 29, 2026) |
+| [v0.15.0](#v0150--native-platform-integration) | Native platform integration | Planned (next release) |
 | [v0.16.0](#v0160--per-application-network-monitoring) | Per-application network monitoring | Planned |
 | [v0.17.0](#v0170--advanced-statistics-and-analytics) | Advanced statistics and analytics | Planned |
 | [v0.18.0](#v0180--performance-and-distribution) | Performance and distribution | Planned |
@@ -82,7 +82,11 @@ For technical details and documented platform limitations, see [docs/architectur
 
 ### v0.14.0 — Network Engine Reliability, Storage Efficiency and Query APIs
 
-**Status**: Planned (next release).
+**Status**: Released on December 29, 2026.  
+**Release**: <https://github.com/Roman-Cuisset/octet-ledger/releases/tag/v0.14.0>  
+**Qualified commit**: `0c85472` (GitHub Actions run [`52512997092`](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52512997092))
+
+For technical details, reproducible synthetic benchmarks, migration/compaction procedures, and residual limitations, see [docs/architecture-v0.14.0.md](architecture-v0.14.0.md), [docs/octelyo-integration-v0.14.0.md](octelyo-integration-v0.14.0.md), and [docs/release-notes/v0.14.0.md](release-notes/v0.14.0.md).
 
 **Context — reported observations from Octelyo endurance qualification:**
 
@@ -223,7 +227,7 @@ Existing data compatibility and Windows stability must be preserved.
 
 ### v0.15.0 — Native platform integration
 
-**Status**: Planned.
+**Status**: Planned (next release).
 
 **Objective**: Make OctetLedger as convenient to install, update, and operate on Linux and macOS as on Windows.
 
