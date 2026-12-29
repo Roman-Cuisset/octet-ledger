@@ -40,7 +40,8 @@ public enum MeasurementBoundaryRole
     ExcludedLoopback,
     ExcludedVpnTunnel,
     ExcludedVirtual,
-    ExcludedFilterDuplicate
+    ExcludedFilterDuplicate,
+    ExcludedSlave
 }
 
 public sealed record NetworkInterfaceClassification(
@@ -63,7 +64,8 @@ public sealed record NetworkInterfaceSample(
     string? MasterInterfaceName = null,
     int? UnderlyingLinkIndex = null,
     bool HasCarrier = true,
-    string? Limitations = null);
+    string? Limitations = null,
+    bool IsSlave = false);
 
 public interface INetworkInterfaceProvider
 {

@@ -40,8 +40,9 @@ internal sealed class MacOsNetworkInterfaceProvider : INetworkInterfaceProvider
                 if (ifa.Name == IntPtr.Zero || ifa.Address == IntPtr.Zero)
                     continue;
 
+                var sdlLen = Marshal.ReadByte(ifa.Address, 0);
                 var family = Marshal.ReadByte(ifa.Address, 1);
-                if (family != AfLink)
+                if (family != AfLink || sdlLen < 6)
                     continue;
 
                 var name = Marshal.PtrToStringUTF8(ifa.Name);

@@ -177,6 +177,7 @@ public static class NetworkInterfaceClassifier
 
     public static VpnDeduplicationSummary ApplyBoundaryPolicy(IEnumerable<NetworkInterfaceSample> samples)
     {
+        var sampleList = samples.ToArray();
         var physical = new List<NetworkInterfaceSample>();
         var vpn = new List<NetworkInterfaceSample>();
         var virtualIfaces = new List<NetworkInterfaceSample>();
@@ -184,11 +185,37 @@ public static class NetworkInterfaceClassifier
         var uncertain = new List<NetworkInterfaceSample>();
         var limitations = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (var sample in samples)
+        // First classify each sample individually (no MAC-based deduplication).
+        var classified = sampleList
+            .Select(sample => (Sample: sample, Classification: Classify(sample)))
+            .ToArray();
+
+        // Build lookup of counted physical interfaces by name so we can detect SR-IOV / netvsc
+        // master-slave relationships (e.g. enP61083s1 -> master eth0) without excluding physical
+        // NICs that are enslaved to a bridge/bond/team (whose master is excluded as virtual).
+        var physicalMasterNames = classified
+            .Where(item => item.Classification.Role == MeasurementBoundaryRole.CountedPhysical)
+            .Select(item => item.Sample.Snapshot.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (sample, classification) in classified)
         {
-            var classification = Classify(sample);
             if (!string.IsNullOrWhiteSpace(sample.Limitations))
                 limitations.Add(sample.Limitations);
+
+            if (classification.Role == MeasurementBoundaryRole.CountedPhysical &&
+                !string.IsNullOrWhiteSpace(sample.MasterInterfaceName) &&
+                physicalMasterNames.Contains(sample.MasterInterfaceName) &&
+                !string.Equals(sample.Snapshot.Name, sample.MasterInterfaceName, StringComparison.OrdinalIgnoreCase))
+            {
+                virtualIfaces.Add(sample);
+                var slaveKind = sample.IsSlave ? "IFF_SLAVE + IFLA_MASTER" : "IFLA_MASTER";
+                limitations.Add(
+                    $"Interface '{sample.Snapshot.Name}' is enslaved to physical master '{sample.MasterInterfaceName}' ({slaveKind}) " +
+                    "and is excluded from default physical totals to prevent SR-IOV/failover double counting. " +
+                    "Individual counters remain available via explicit interface selection.");
+                continue;
+            }
 
             switch (classification.Role)
             {
@@ -203,6 +230,7 @@ public static class NetworkInterfaceClassifier
                     break;
                 case MeasurementBoundaryRole.ExcludedVirtual:
                 case MeasurementBoundaryRole.ExcludedFilterDuplicate:
+                case MeasurementBoundaryRole.ExcludedSlave:
                     virtualIfaces.Add(sample);
                     break;
                 default:
@@ -219,6 +247,11 @@ public static class NetworkInterfaceClassifier
         else if (vpn.Count > 0 && physical.Count == 0)
         {
             limitations.Add("Only VPN/tunnel interfaces are currently active; no physical interface was identified to avoid blind summation.");
+        }
+
+        if (vpn.Count > 1)
+        {
+            limitations.Add("Multiple simultaneous VPN/tunnel interfaces are active; they are tracked individually and must not be summed because nested or split tunnels can carry overlapping traffic.");
         }
 
         if (physical.Count > 1)

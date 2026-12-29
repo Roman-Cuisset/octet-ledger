@@ -146,7 +146,8 @@ internal sealed class LinuxNetworkInterfaceProvider : INetworkInterfaceProvider
                     MasterInterfaceName: masterName,
                     UnderlyingLinkIndex: link.UnderlyingLinkIndex > 0 ? link.UnderlyingLinkIndex : null,
                     HasCarrier: link.HasCarrier,
-                    Limitations: limitation));
+                    Limitations: limitation,
+                    IsSlave: link.IsSlave));
             }
 
             return samples;
@@ -204,9 +205,11 @@ internal sealed class LinuxNetworkInterfaceProvider : INetworkInterfaceProvider
                 CountersAvailable: true,
                 Source: "linux-proc-net-dev",
                 SystemIndex: meta.IfIndex,
+                MasterInterfaceName: meta.MasterName,
                 HasCarrier: (meta.Flags & LinuxNetlinkParser.IffLowerUp) != 0 ||
                             (meta.Flags & LinuxNetlinkParser.IffLoopback) != 0,
-                Limitations: "Fallback /proc/net/dev used because rtnetlink was unavailable; topology link kind is not available."));
+                Limitations: "Fallback /proc/net/dev used because rtnetlink was unavailable; topology link kind is not available.",
+                IsSlave: (meta.Flags & LinuxNetlinkParser.IffSlave) != 0));
         }
 
         return samples;
@@ -230,7 +233,23 @@ internal sealed class LinuxNetworkInterfaceProvider : INetworkInterfaceProvider
         if (flagsText is not null && flagsText.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
             uint.TryParse(flagsText.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out flags);
 
-        return new SysfsMetadata(isWireless, speedBps, arpType, ifIndex, operState, flags);
+        var masterName = TryReadLinkName(Path.Combine(basePath, "master"));
+
+        return new SysfsMetadata(isWireless, speedBps, arpType, ifIndex, operState, flags, masterName);
+    }
+
+    private static string? TryReadLinkName(string path)
+    {
+        try
+        {
+            if (!Directory.Exists(path) && !File.Exists(path)) return null;
+            var target = Directory.ResolveLinkTarget(path, returnFinalTarget: false);
+            return target is not null ? Path.GetFileName(target.Name) : null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private static string? TryReadTrimmed(string path)
@@ -296,7 +315,8 @@ internal sealed class LinuxNetworkInterfaceProvider : INetworkInterfaceProvider
         int ArpType,
         int? IfIndex,
         string? OperState,
-        uint Flags);
+        uint Flags,
+        string? MasterName);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct SockAddrNetlink
@@ -352,6 +372,8 @@ internal sealed record LinuxLinkRecord(
     public bool HasCarrier =>
         (Flags & LinuxNetlinkParser.IffLowerUp) != 0 ||
         (Flags & LinuxNetlinkParser.IffLoopback) != 0;
+
+    public bool IsSlave => (Flags & LinuxNetlinkParser.IffSlave) != 0;
 }
 
 internal static class LinuxNetlinkParser
@@ -375,6 +397,7 @@ internal static class LinuxNetlinkParser
     internal const uint IffUp = 1;
     internal const uint IffLoopback = 8;
     internal const uint IffRunning = 64;
+    internal const uint IffSlave = 0x0800;
     internal const uint IffLowerUp = 65536;
 
     internal const int ArphrdEther = 1;
