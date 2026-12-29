@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main, audit/0.11.0, validation/0.11.1-collector, qualification/0.13.0]
+    branches: [main, audit/0.11.0, validation/0.11.1-collector, qualification/0.13.0, qualification/0.14.0]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -74,6 +74,7 @@ jobs:
       - name: Smoke test executable
         shell: pwsh
         run: |
+          .\artifacts\win-x64\octetledger.exe --version
           .\artifacts\win-x64\octetledger.exe version
           .\artifacts\win-x64\octetledger.exe interfaces
 
@@ -168,6 +169,7 @@ jobs:
         shell: pwsh
         run: |
           if ($env:RUNNER_ARCH -ne 'ARM64') { throw "Expected an ARM64 runner, got $env:RUNNER_ARCH." }
+          .\artifacts\win-arm64\octetledger.exe --version
           .\artifacts\win-arm64\octetledger.exe version
           .\artifacts\win-arm64\octetledger.exe interfaces
 

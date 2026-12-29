@@ -42,7 +42,8 @@ echo "=== REFERENCE OS COUNTERS ==="
 OS_NAME="$(uname -s)"
 if [[ "$OS_NAME" == "Linux" ]]; then
     cat /proc/net/dev > "$EVIDENCE_DIR/ref-proc-net-dev-$RUNTIME.txt"
-    ip -s link > "$EVIDENCE_DIR/ref-ip-link-$RUNTIME.txt" 2>/dev/null || true
+    ip -d -s link > "$EVIDENCE_DIR/ref-ip-link-$RUNTIME.txt" 2>/dev/null || ip -s link > "$EVIDENCE_DIR/ref-ip-link-$RUNTIME.txt" 2>/dev/null || true
+    "$BIN" interfaces > "$EVIDENCE_DIR/interfaces-default-$RUNTIME.txt"
     "$BIN" interfaces --all | tee "$EVIDENCE_DIR/interfaces-$RUNTIME.txt"
 elif [[ "$OS_NAME" == "Darwin" ]]; then
     netstat -ib > "$EVIDENCE_DIR/ref-netstat-ib-$RUNTIME.txt"

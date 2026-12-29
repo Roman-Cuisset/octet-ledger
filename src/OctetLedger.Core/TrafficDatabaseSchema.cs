@@ -228,9 +228,11 @@ internal static class TrafficDatabaseSchema
                 return;
             }
 
-            // Validate legacy schema (v1..v6) before creating a backup or migrating.
+            // Validate legacy schema (v1..v6) and referential integrity before creating a backup or migrating.
             var legacyProblem = FindLegacySchemaProblem(connection, probeTx, tables, version);
             if (legacyProblem is not null) throw new InvalidDataException(legacyProblem);
+            var orphan = FindLegacyOrphanReference(connection, probeTx, tables);
+            if (orphan is not null) throw new InvalidDataException(orphan);
             probeTx.Commit();
         }
 
@@ -312,6 +314,9 @@ internal static class TrafficDatabaseSchema
 
     private static void MigrateLegacyToV7(SqliteConnection connection, int fromVersion, HashSet<string> legacyTables)
     {
+        if (ReadPragma(connection, null, "user_version") == CurrentVersion)
+            return;
+
         var dbPath = connection.DataSource;
         var isFileBacked = !string.IsNullOrWhiteSpace(dbPath) && !string.Equals(dbPath, ":memory:", StringComparison.OrdinalIgnoreCase);
 
@@ -814,6 +819,11 @@ internal static class TrafficDatabaseSchema
     {
         var directory = Path.GetDirectoryName(fullPath) ?? ".";
         var backupPath = Path.Combine(directory, $"{Path.GetFileName(fullPath)}.pre-v{fromVersion}-to-v{CurrentVersion}.bak");
+
+        // Under concurrent openers, if another process already placed a valid backup for this exact version, reuse it.
+        if (TryIsValidBackupForVersion(backupPath, fromVersion))
+            return backupPath;
+
         if (File.Exists(backupPath))
         {
             backupPath = Path.Combine(directory,
@@ -837,7 +847,21 @@ internal static class TrafficDatabaseSchema
                 if (check.Count != 1 || !string.Equals(check[0], "ok", StringComparison.OrdinalIgnoreCase))
                     throw new IOException($"Pre-migration backup failed integrity check: {string.Join("; ", check)}");
             }
-            File.Move(tempPath, backupPath, overwrite: false);
+            try
+            {
+                File.Move(tempPath, backupPath, overwrite: false);
+            }
+            catch (IOException) when (File.Exists(backupPath))
+            {
+                // Another concurrent opener won the race; if its file is valid for the same version, reuse it.
+                if (TryIsValidBackupForVersion(backupPath, fromVersion))
+                    return backupPath;
+
+                var uniquePath = Path.Combine(directory,
+                    $"{Path.GetFileName(fullPath)}.pre-v{fromVersion}-to-v{CurrentVersion}-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}.bak");
+                File.Move(tempPath, uniquePath, overwrite: false);
+                return uniquePath;
+            }
             return backupPath;
         }
         finally
@@ -845,6 +869,30 @@ internal static class TrafficDatabaseSchema
             try { if (File.Exists(tempPath)) File.Delete(tempPath); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static bool TryIsValidBackupForVersion(string backupPath, int expectedVersion)
+    {
+        if (!File.Exists(backupPath)) return false;
+        try
+        {
+            using var conn = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = backupPath,
+                Mode = SqliteOpenMode.ReadOnly,
+                Cache = SqliteCacheMode.Private,
+                Pooling = false
+            }.ToString());
+            conn.Open();
+            var version = ReadPragma(conn, null, "user_version");
+            if (version != expectedVersion) return false;
+            var check = Validate(conn);
+            return check.Count == 1 && string.Equals(check[0], "ok", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 
