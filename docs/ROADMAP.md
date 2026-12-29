@@ -36,15 +36,17 @@ It maintains a distinct, focused identity:
 **Octelyo** is an independent graphical application built with Avalonia UI under the **GPL-3.0** license.
 
 - OctetLedger and Octelyo keep completely separate installations, background collectors, SQLite databases, settings, user interfaces, and release cycles.
+- Fundamental engine improvements are implemented in `OctetLedger.Core` and delivered to Octelyo through versioned upgrades, avoiding unnecessary duplication of core functionality.
 - OctetLedger follows its own roadmap. Additional requirements from Octelyo are folded into the most appropriate planned OctetLedger version without duplicating engines or routinely disrupting the roadmap.
 - No GPL-licensed code may be transferred into the MIT-licensed `OctetLedger.Core` engine without appropriate rights and licensing review.
+- Roadmap updates in OctetLedger do not modify the Octelyo repository.
 
 ## 4. Version Summary
 
 | Version | Theme | Status |
 |---|---|---|
 | [v0.13.0](#v0130--cross-platform-foundation) | Cross-platform foundation | Released (December 24, 2026) |
-| [v0.14.0](#v0140--network-engine-reliability) | Network engine reliability | Planned (next release) |
+| [v0.14.0](#v0140--network-engine-reliability-storage-efficiency-and-query-apis) | Network engine reliability, storage efficiency, and query APIs | Planned (next release) |
 | [v0.15.0](#v0150--native-platform-integration) | Native platform integration | Planned |
 | [v0.16.0](#v0160--per-application-network-monitoring) | Per-application network monitoring | Planned |
 | [v0.17.0](#v0170--advanced-statistics-and-analytics) | Advanced statistics and analytics | Planned |
@@ -78,11 +80,38 @@ It maintains a distinct, focused identity:
 
 For technical details and documented platform limitations, see [docs/architecture-v0.13.0.md](architecture-v0.13.0.md) and [docs/unix-install.md](unix-install.md).
 
-### v0.14.0 — Network engine reliability
+### v0.14.0 — Network Engine Reliability, Storage Efficiency and Query APIs
 
 **Status**: Planned (next release).
 
-**High priorities:**
+**Context — reported observations from Octelyo endurance qualification:**
+
+Octelyo consumes `OctetLedger.Core` v0.13.0 (commit `0670772ed9b70cbbe076fef65366a7efd21f3bc3`). The following metrics are **reported observations** from the Octelyo `1.0.0-rc.1` endurance run (not independently reproduced benchmarks):
+
+- 104.95 hours of continuous collection.
+- 6,288 one-minute samples.
+- Zero collector crashes or restarts.
+- No significant interruptions.
+- Correct exclusion of Tailscale and Hyper-V/WSL interfaces from the default physical total.
+- SQLite database size of 15.58 MiB.
+- 62,860 rows in `traffic_minute`.
+- 10 recorded interfaces.
+- 37,716 rows belonging to six consistently idle (zero-traffic) interfaces (~60% of rows).
+- Observed growth of approximately 3.6 MiB/day.
+- Default raw retention of 90 days.
+
+These observations support engine stability over that endurance run while highlighting a meaningful opportunity for storage optimization.
+
+Reported optimizations in Octelyo `1.0.0-rc.2`'s own data adapter achieved:
+
+- First-date lookup: 0.98 ms.
+- Today's statistics: 1.94 ms.
+- Reading and aggregating 4.3 days: 38 ms.
+- UI startup: approximately 3 seconds (down from 20.44 seconds previously).
+
+Earlier performance bottlenecks should not be automatically attributed to the shared engine; they primarily concerned how Octelyo queried and consumed it.
+
+**High priorities (network reliability):**
 
 - Automatic SR-IOV deduplication.
 - Use of Linux interface master/slave relationships, including `IFLA_MASTER`.
@@ -91,16 +120,104 @@ For technical details and documented platform limitations, see [docs/architectur
 - Advanced handling of simultaneous VPNs.
 - Double-counting prevention with WireGuard, Tailscale, OpenVPN, and virtual interfaces.
 - Hardened protection for concurrent SQLite restores on POSIX systems.
-- Handling of connection changes.
+- Handling of connection and interface changes.
 - Handling of interface identifier resets and reuse.
 - Recovery after sleep and collection interruptions.
 
-**Medium priorities:**
+**Medium priorities (diagnostics and uncertainty):**
 
 - Network classification diagnostics.
 - Improved reporting for uncertain measurements.
 - Documentation of measurement boundaries.
 - Clear distinction between measured, estimated, and unavailable data.
+
+**A. Storage efficiency:**
+
+- Analysis of real SQLite storage growth.
+- Study of sparse measurement storage.
+- Study of separating collection coverage from traffic volumes.
+- Evaluation of compressing consecutive idle periods.
+- Optimization of interface registration.
+- Analysis of SQLite indexes and query execution plans.
+- Optimization of retention, aggregations, and compaction.
+- Analysis of long-term database growth.
+- Reduction of disk writes and memory allocations where relevant.
+- Preservation of concurrent read/write performance.
+
+No specific storage architecture is prescribed prematurely. Design choices must be justified by code analysis, measurements, and benchmarks.
+
+**B. Measurement semantics and data integrity:**
+
+Preserving the explicit distinction between the following states is mandatory:
+
+- A real measurement of zero bytes.
+- A disconnected interface.
+- An unavailable interface.
+- An unmeasured period.
+- A collector interruption.
+
+A missing row must never be treated as proof of zero traffic, and zero-byte rows must not be deleted blindly.
+
+Any schema evolution must provide:
+
+- A consistent pre-migration backup.
+- A safe, transactional migration path.
+- Reliable recovery after an interruption.
+- Preservation of existing histories.
+- Exact preservation of measured traffic volumes.
+- Before/after verification of statistics.
+- Compatibility with concurrent reads and writes.
+- Explicit handling of incompatible schema versions.
+
+Absent information from older databases must never be fabricated retroactively.
+
+**C. Shared query APIs:**
+
+Evaluate and propose efficient APIs in `OctetLedger.Core` for:
+
+- First and last available date lookup.
+- Time-bounded range reads.
+- Interface filtering.
+- Direct SQLite statistical aggregations where appropriate.
+- Progressive reading of histories.
+- Pagination.
+- Fast inspection of collection status.
+- Cancellation of long-running queries.
+
+Existing API compatibility should be preserved wherever possible. Consumers of the shared engine—including Octelyo—should not need to depend directly on the internal SQLite schema or reimplement the same query optimizations.
+
+**D. Reproducible qualification:**
+
+Plan before/after comparative benchmarks covering:
+
+- 1, 5, 10, and 20 interfaces.
+- Active and inactive interfaces.
+- Extended idle periods with no traffic.
+- Real or simulated collection interruptions.
+- VPN and virtual interfaces.
+- Histories spanning 30 days, 90 days, 1 year, and 5 years.
+
+Deterministic synthetic data may be used for long-duration histories where appropriate.
+
+Measure:
+
+- Physical database size (including WAL files when relevant).
+- Row counts.
+- Growth of raw and aggregated data.
+- CPU usage.
+- Memory usage.
+- Disk I/O activity.
+- Query response times.
+- Migration time and temporary disk space required.
+- Accuracy of results.
+
+No artificial target for size or resource reduction may compromise accuracy, safety, or reliability.
+
+**Planned execution structure (maximum three missions):**
+
+- **M1**: analysis, architecture, implementation, and targeted tests.
+- **M2**: native qualification, benchmarks, migrations, and regression testing.
+- **M3**: release publication after explicit authorization.
 
 Existing data compatibility and Windows stability must be preserved.
 
@@ -182,7 +299,7 @@ OctetLedger retains its local web dashboard and will not develop a native deskto
 
 - Measured CPU usage optimization.
 - Memory usage optimization.
-- SQLite optimization for large histories.
+- General performance refinement (priority SQLite storage and query optimizations are moved forward to `v0.14.0` to avoid duplicating work).
 - Reasonable reduction in release archive size.
 - Preservation of standalone self-contained distributions.
 - Evaluation and possible integration of Homebrew.
