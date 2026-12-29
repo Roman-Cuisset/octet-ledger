@@ -355,9 +355,23 @@ public sealed partial class TrafficStore : IDisposable
                     DefaultTimeout = 1
                 }.ToString());
                 probe.Open();
-                using var cmd = probe.CreateCommand();
-                cmd.CommandText = "PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE; ROLLBACK;";
-                cmd.ExecuteNonQuery();
+                // Execute each statement separately: Microsoft.Data.Sqlite ExecuteNonQuery() can exit early
+                // after a PRAGMA statement returns a row.
+                using (var pragma = probe.CreateCommand())
+                {
+                    pragma.CommandText = "PRAGMA busy_timeout = 0;";
+                    pragma.ExecuteNonQuery();
+                }
+                using (var begin = probe.CreateCommand())
+                {
+                    begin.CommandText = "BEGIN EXCLUSIVE;";
+                    begin.ExecuteNonQuery();
+                }
+                using (var rollback = probe.CreateCommand())
+                {
+                    rollback.CommandText = "ROLLBACK;";
+                    rollback.ExecuteNonQuery();
+                }
             }
             catch (SqliteException exception) when (exception.SqliteErrorCode is 5 or 6) // SQLITE_BUSY / SQLITE_LOCKED
             {
