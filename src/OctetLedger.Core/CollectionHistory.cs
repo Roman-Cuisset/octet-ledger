@@ -56,14 +56,17 @@ public sealed partial class TrafficStore
             days[date] = (previous.Observations + observations, previous.Measured + measured,
                 previous.Zero + zero, previous.Inactive + inactive, previous.Raw || !archived, previous.Archived || archived);
         }
+
+        var fromMs = fromUtc.ToUnixTimeMilliseconds();
+        var toMs = toUtc.ToUnixTimeMilliseconds();
         using (var samples = HistoryCommand(null, """
-            SELECT captured_utc, measured_intervals, zero_intervals, no_active_interfaces
-            FROM collection_sample WHERE captured_utc >= $from AND captured_utc < $to;
-            """, ("$from", FormatTimestamp(fromUtc)), ("$to", FormatTimestamp(toUtc))))
+            SELECT captured_epoch_ms, measured_intervals, zero_intervals, no_active_interfaces
+            FROM collection_sample WHERE captured_epoch_ms >= $from AND captured_epoch_ms < $to;
+            """, ("$from", fromMs), ("$to", toMs)))
         using (var reader = samples.ExecuteReader())
         {
             while (reader.Read())
-                AddDay(ParseTimestamp(reader.GetString(0)), 1,
+                AddDay(DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(0)), 1,
                     reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3), false);
         }
         var firstDay = CalendarPeriods.StartOfDayUtc(TimeZoneInfo.ConvertTime(fromUtc, timeZone).Date, timeZone);
@@ -82,18 +85,51 @@ public sealed partial class TrafficStore
             day.Value.Zero, day.Value.Inactive,
             day.Value.Raw && day.Value.Archived ? "mixed" : day.Value.Archived ? "daily_archives" : "raw_intervals")).ToArray();
 
+        var gaps = ReadStoredGaps(fromUtc, toUtc, interfaceId: null, started, rawFrom, last, CancellationToken.None);
+        return new CollectionHistory(last, aggregatedDays, gaps, started, rawFrom);
+    }
+
+    private CollectionGap[] ReadStoredGaps(
+        DateTimeOffset fromUtc,
+        DateTimeOffset toUtc,
+        string? interfaceId,
+        DateTimeOffset? started,
+        DateTimeOffset? rawFrom,
+        DateTimeOffset? last,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         var gaps = new List<CollectionGap>();
-        using (var command = HistoryCommand(null, """
-            SELECT start_utc, end_utc, reason, interface_id, interface_name FROM collection_gap
-            WHERE start_utc < $to AND (end_utc IS NULL OR end_utc >= $from);
-            """, ("$from", FormatTimestamp(fromUtc)), ("$to", FormatTimestamp(toUtc))))
-        using (var reader = command.ExecuteReader())
+        var sql = interfaceId is null
+            ? """
+              SELECT start_utc, end_utc, reason, interface_id, interface_name FROM collection_gap
+              WHERE start_utc < $to AND (end_utc IS NULL OR end_utc >= $from);
+              """
+            : """
+              SELECT start_utc, end_utc, reason, interface_id, interface_name FROM collection_gap
+              WHERE start_utc < $to AND (end_utc IS NULL OR end_utc >= $from)
+                AND (interface_id IS NULL OR interface_id = $id);
+              """;
+        using var command = interfaceId is null
+            ? HistoryCommand(null, sql, ("$from", FormatTimestamp(fromUtc)), ("$to", FormatTimestamp(toUtc)))
+            : HistoryCommand(null, sql, ("$from", FormatTimestamp(fromUtc)), ("$to", FormatTimestamp(toUtc)), ("$id", interfaceId));
+        using var registration = cancellationToken.Register(static state => ((SqliteCommand)state!).Cancel(), command);
+        try
         {
+            using var reader = command.ExecuteReader();
             while (reader.Read())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
                 gaps.Add(new CollectionGap(ParseTimestamp(reader.GetString(0)),
                     reader.IsDBNull(1) ? null : ParseTimestamp(reader.GetString(1)), reader.GetString(2),
                     reader.IsDBNull(3) ? null : reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetString(4)));
+            }
         }
+        catch (SqliteException ex) when (cancellationToken.IsCancellationRequested && ex.SqliteErrorCode == 9)
+        {
+            throw new OperationCanceledException(cancellationToken);
+        }
+
         // Archives retain counts, not a claim of continuous or reconstructed interval coverage.
         var knownFrom = rawFrom ?? started;
         if (knownFrom is null || fromUtc < knownFrom.Value)
@@ -107,7 +143,7 @@ public sealed partial class TrafficStore
             if (gapStart < toUtc)
                 gaps.Add(new CollectionGap(gapStart, null, "unknown_collection_gap", null, null));
         }
-        return new CollectionHistory(last, aggregatedDays, gaps.OrderBy(gap => gap.StartUtc).ToArray(), started, rawFrom);
+        return gaps.OrderBy(gap => gap.StartUtc).ToArray();
     }
 
     private void RecordMissingInterfaces(IReadOnlyList<NetworkInterfaceSnapshot> frame, IReadOnlyList<NetworkInterfaceSnapshot> observed,
@@ -150,12 +186,17 @@ public sealed partial class TrafficStore
             }
         }
         using (var insert = HistoryCommand(transaction, """
-            INSERT INTO collection_sample(captured_utc, measured_intervals, zero_intervals, no_active_interfaces)
-            VALUES ($time, $measured, $zero, $inactive);
+            INSERT INTO collection_sample(captured_epoch_ms, measured_intervals, zero_intervals, no_active_interfaces)
+            VALUES ($timeMs, $measured, $zero, $inactive);
             INSERT INTO collection_state(id, tracking_started_utc, last_success_utc, raw_history_from_utc)
             VALUES (1, $time, $time, $time)
             ON CONFLICT(id) DO UPDATE SET last_success_utc = excluded.last_success_utc;
-            """, ("$time", FormatTimestamp(capturedAt)), ("$measured", measured), ("$zero", zero), ("$inactive", active == 0 ? 1 : 0)))
+            """,
+            ("$timeMs", capturedAt.ToUnixTimeMilliseconds()),
+            ("$time", FormatTimestamp(capturedAt)),
+            ("$measured", measured),
+            ("$zero", zero),
+            ("$inactive", active == 0 ? 1 : 0)))
             insert.ExecuteNonQuery();
         if (active == 0)
             RecordGap(capturedAt, null, "no_active_interfaces", null, null, transaction);
@@ -195,18 +236,18 @@ public sealed partial class TrafficStore
     {
         using var command = HistoryCommand(transaction, """
             INSERT INTO collection_archive_day(day_utc, observations, measured_intervals, zero_intervals, no_active_observations)
-            SELECT retention_day(captured_utc), COUNT(*), SUM(measured_intervals), SUM(zero_intervals), SUM(no_active_interfaces)
-            FROM collection_sample WHERE captured_utc < $cutoff GROUP BY retention_day(captured_utc)
+            SELECT retention_day_ms(captured_epoch_ms), COUNT(*), SUM(measured_intervals), SUM(zero_intervals), SUM(no_active_interfaces)
+            FROM collection_sample WHERE captured_epoch_ms < $cutoffMs GROUP BY retention_day_ms(captured_epoch_ms)
             ON CONFLICT(day_utc) DO UPDATE SET
                 observations = observations + excluded.observations,
                 measured_intervals = measured_intervals + excluded.measured_intervals,
                 zero_intervals = zero_intervals + excluded.zero_intervals,
                 no_active_observations = no_active_observations + excluded.no_active_observations;
-            DELETE FROM collection_sample WHERE captured_utc < $cutoff;
+            DELETE FROM collection_sample WHERE captured_epoch_ms < $cutoffMs;
             DELETE FROM collection_gap WHERE end_utc IS NOT NULL AND end_utc < $cutoff;
             UPDATE collection_gap SET start_utc = $cutoff WHERE start_utc < $cutoff;
             UPDATE collection_state SET raw_history_from_utc = MAX(raw_history_from_utc, $cutoff) WHERE id = 1;
-            """, ("$cutoff", FormatTimestamp(cutoff)));
+            """, ("$cutoffMs", cutoff.ToUnixTimeMilliseconds()), ("$cutoff", FormatTimestamp(cutoff)));
         command.ExecuteNonQuery();
     }
 

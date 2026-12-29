@@ -6,6 +6,7 @@ namespace OctetLedger.Core;
 public sealed partial class TrafficStore : IDisposable
 {
     public const int CurrentSchemaVersion = TrafficDatabaseSchema.CurrentVersion;
+    private static ReadOnlySpan<byte> SqliteHeaderMagic => "SQLite format 3\0"u8;
     private readonly SqliteConnection connection;
 
     public TrafficStore(string? databasePath = null)
@@ -53,7 +54,7 @@ public sealed partial class TrafficStore : IDisposable
     public CollectionResult CollectCurrent(Func<IReadOnlyList<NetworkInterfaceSnapshot>> captureSnapshots)
     {
         ArgumentNullException.ThrowIfNull(captureSnapshots);
-        // Acquire the write lock before reading Windows counters, including across collector processes.
+        // Acquire the write lock before reading OS counters, including across collector processes.
         using var transaction = connection.BeginTransaction(deferred: false);
         var result = CollectFrame(captureSnapshots(), null, transaction, currentCapture: true);
         transaction.Commit();
@@ -88,13 +89,25 @@ public sealed partial class TrafficStore : IDisposable
             if (!currentCapture && previous is not null && snapshot.CapturedAt <= previous.Value.LastSeen)
                 continue;
             CloseInterfaceGaps(snapshot.Id, snapshot.CapturedAt, transaction);
+
+            var adapterKey = previous?.AdapterKey ?? EnsureAdapterKey(snapshot, transaction);
             if (previous is null)
             {
+                baselines++;
+            }
+            else if (HasIdentityTypeChanged(previous.Value.Type, snapshot.Type))
+            {
+                // OS reused an interface identifier across fundamentally different types (e.g. Ethernet -> Tunnel).
+                RecordGap(previous.Value.LastSeen, snapshot.CapturedAt, "interface_identity_changed", snapshot.Id, snapshot.Name, transaction);
                 baselines++;
             }
             else if (snapshot.CapturedAt <= previous.Value.LastSeen)
             {
                 RecordGap(snapshot.CapturedAt, previous.Value.LastSeen, "clock_not_advanced", snapshot.Id, snapshot.Name, transaction);
+            }
+            else if (snapshot.BytesReceived < 0 || snapshot.BytesSent < 0)
+            {
+                RecordGap(previous.Value.LastSeen, snapshot.CapturedAt, "counter_unavailable", snapshot.Id, snapshot.Name, transaction);
             }
             else
             {
@@ -110,110 +123,29 @@ public sealed partial class TrafficStore : IDisposable
                     receivedTotal += receivedDelta;
                     sentTotal += sentDelta;
                     measured++;
-                    if (receivedDelta == 0 && sentDelta == 0) zero++;
-                    AddToMinute(snapshot, receivedDelta, sentDelta, duration.TotalSeconds, transaction);
+                    if (receivedDelta == 0 && sentDelta == 0)
+                    {
+                        zero++;
+                        AddZeroMeasurement(adapterKey, snapshot.CapturedAt, duration.TotalSeconds, transaction);
+                    }
+                    else
+                    {
+                        AddPositiveMeasurement(adapterKey, snapshot.CapturedAt, receivedDelta, sentDelta, duration.TotalSeconds, transaction);
+                    }
                 }
             }
-            WriteState(snapshot, transaction);
+            WriteState(snapshot, adapterKey, transaction);
         }
 
         RecordCollection(capturedAt, observed.Length, measured, zero, transaction);
         return new CollectionResult(observed.Length, baselines, receivedTotal, sentTotal);
     }
 
-    public IReadOnlyList<TrafficBucket> ReadBuckets(DateTimeOffset fromUtc)
-    {
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT b.interface_id, s.name, b.minute_utc, b.bytes_received, b.bytes_sent,
-                   b.interval_seconds, b.peak_bytes_per_second, b.longest_interval_seconds,
-                   s.description, s.type, b.is_daily_archive
-            FROM (
-                SELECT interface_id, minute_utc, bytes_received, bytes_sent,
-                       interval_seconds, peak_bytes_per_second, longest_interval_seconds,
-                       0 AS is_daily_archive
-                FROM traffic_minute
-                UNION ALL
-                SELECT interface_id, day_utc AS minute_utc, bytes_received, bytes_sent,
-                       interval_seconds, peak_bytes_per_second, longest_interval_seconds,
-                       1 AS is_daily_archive
-                FROM traffic_archive_day
-            ) b
-            JOIN adapter_state s ON s.interface_id = b.interface_id
-            WHERE b.minute_utc >= $fromUtc
-            ORDER BY b.minute_utc DESC, s.name;
-            """;
-        command.Parameters.AddWithValue("$fromUtc", FormatTimestamp(fromUtc));
+    public IReadOnlyList<TrafficBucket> ReadBuckets(DateTimeOffset fromUtc) =>
+        ReadBucketsRange(new TrafficQueryFilter(FromUtc: fromUtc));
 
-        using var reader = command.ExecuteReader();
-        var buckets = new List<TrafficBucket>();
-        var adapters = new Dictionary<string, (string Name, string Description, string Type)>(StringComparer.Ordinal);
-        while (reader.Read())
-        {
-            var id = reader.GetString(0);
-            if (!adapters.TryGetValue(id, out var adapter))
-            {
-                // The metadata comes from the same adapter_state row throughout this query.
-                adapter = (reader.GetString(1), reader.GetString(8), reader.GetString(9));
-                adapters.Add(id, adapter);
-            }
-            buckets.Add(new TrafficBucket(
-                id,
-                adapter.Name,
-                ParseTimestamp(reader.GetString(2)),
-                reader.GetInt64(3),
-                reader.GetInt64(4),
-                reader.GetDouble(5),
-                reader.GetDouble(6),
-                reader.GetDouble(7),
-                adapter.Description,
-                adapter.Type,
-                reader.GetBoolean(10)));
-        }
-
-        return buckets;
-    }
-
-    public IReadOnlyList<TrafficReportRow> ReadTotalReportRows(DateTimeOffset nowUtc)
-    {
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            WITH traffic_totals AS (
-                SELECT interface_id, MIN(minute_utc) AS first_utc, SUM(bytes_received) AS received,
-                       SUM(bytes_sent) AS sent, MAX(peak_bytes_per_second) AS peak,
-                       MAX(longest_interval_seconds) AS longest, 0 AS archived
-                FROM traffic_minute GROUP BY interface_id
-                UNION ALL
-                SELECT interface_id, MIN(day_utc), SUM(bytes_received), SUM(bytes_sent),
-                       MAX(peak_bytes_per_second), MAX(longest_interval_seconds), 1
-                FROM traffic_archive_day GROUP BY interface_id
-            )
-            SELECT b.interface_id, s.name,
-                   SUM(b.received), SUM(b.sent), MIN(b.first_utc), MAX(b.peak), MAX(b.longest),
-                   s.description, s.type,
-                   CASE WHEN MIN(b.archived) <> MAX(b.archived) THEN 'mixed'
-                        WHEN MAX(b.archived) = 1 THEN 'daily_archives' ELSE 'raw_intervals' END
-            FROM traffic_totals b
-            JOIN adapter_state s ON s.interface_id = b.interface_id
-            GROUP BY b.interface_id, s.name, s.description, s.type
-            ORDER BY s.name;
-            """;
-
-        using var reader = command.ExecuteReader();
-        var rows = new List<TrafficReportRow>();
-        while (reader.Read())
-        {
-            var received = reader.GetInt64(2);
-            var sent = reader.GetInt64(3);
-            var firstMinute = ParseTimestamp(reader.GetString(4));
-            var elapsedSeconds = Math.Max(1, (nowUtc - firstMinute).TotalSeconds);
-            rows.Add(new TrafficReportRow(
-                "all-time", reader.GetString(0), reader.GetString(1), received, sent,
-                (received + sent) / elapsedSeconds, reader.GetDouble(5), reader.GetDouble(6),
-                reader.GetString(7), reader.GetString(8), reader.GetString(9)));
-        }
-        return rows;
-    }
+    public IReadOnlyList<TrafficReportRow> ReadTotalReportRows(DateTimeOffset nowUtc) =>
+        QueryAggregatedInternal(TrafficAggregationGranularity.Total, new TrafficQueryFilter(), TimeZoneInfo.Local, nowUtc, CancellationToken.None);
 
     public TrafficStoreStatus GetStatus()
     {
@@ -221,7 +153,7 @@ public sealed partial class TrafficStore : IDisposable
         command.CommandText = """
             SELECT
                 (SELECT COUNT(*) FROM adapter_state),
-                (SELECT COUNT(*) FROM traffic_minute),
+                (SELECT COUNT(*) FROM traffic_minute) + COALESCE((SELECT SUM(interval_count) FROM traffic_zero_span), 0),
                 COALESCE((SELECT last_success_utc FROM collection_state WHERE id = 1),
                          (SELECT MAX(last_seen_utc) FROM adapter_state));
             """;
@@ -230,7 +162,7 @@ public sealed partial class TrafficStore : IDisposable
         reader.Read();
         DateTimeOffset? lastCollection = reader.IsDBNull(2)
             ? null
-            : DateTimeOffset.Parse(reader.GetString(2), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+            : ParseTimestamp(reader.GetString(2));
         var databaseBytes = File.Exists(DatabasePath) ? new FileInfo(DatabasePath).Length : 0;
 
         return new TrafficStoreStatus(
@@ -355,6 +287,7 @@ public sealed partial class TrafficStore : IDisposable
             else
             {
                 // On Windows, deny data handles while allowing the atomic rename.
+                // On POSIX, acquire flock(LOCK_EX) and probe active SQLite advisory locks.
                 using var destinationGuard = LockRestoreDestination(destination);
                 File.Replace(temporary, destination, previous, ignoreMetadataErrors: true);
             }
@@ -381,6 +314,52 @@ public sealed partial class TrafficStore : IDisposable
         }
 
         static bool HasData(string file) => File.Exists(file) && new FileInfo(file).Length > 0;
+
+        static bool HasSqliteHeader(string file)
+        {
+            try
+            {
+                using var stream = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                Span<byte> header = stackalloc byte[16];
+                return stream.Read(header) == 16 && header.SequenceEqual(SqliteHeaderMagic);
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+        }
+
+        static void ProbePosixSqliteLock(string databasePath)
+        {
+            // POSIX flock (FileShare.None) and SQLite fcntl byte-range locks are independent.
+            // Probe for active SQLite transactions (read or write) without mutating valid or corrupt files.
+            if (OperatingSystem.IsWindows() || !HasSqliteHeader(databasePath))
+                return;
+
+            try
+            {
+                using var probe = new SqliteConnection(new SqliteConnectionStringBuilder
+                {
+                    DataSource = databasePath,
+                    Mode = SqliteOpenMode.ReadWrite,
+                    Cache = SqliteCacheMode.Private,
+                    Pooling = false,
+                    DefaultTimeout = 1
+                }.ToString());
+                probe.Open();
+                using var cmd = probe.CreateCommand();
+                cmd.CommandText = "BEGIN EXCLUSIVE; ROLLBACK;";
+                cmd.ExecuteNonQuery();
+            }
+            catch (SqliteException exception) when (exception.SqliteErrorCode is 5 or 6) // SQLITE_BUSY / SQLITE_LOCKED
+            {
+                throw new IOException("The destination database has an active SQLite transaction. Close database clients or stop portable monitors and retry restoration; the database was not replaced.", exception);
+            }
+            catch (SqliteException)
+            {
+                // Non-locking errors (e.g., damaged schema/file) must still allow replacing with a valid backup.
+            }
+        }
 
         var guard = OpenGuard(path);
         try
@@ -414,6 +393,11 @@ public sealed partial class TrafficStore : IDisposable
                 }
                 guard = OpenGuard(path);
             }
+            else
+            {
+                ProbePosixSqliteLock(path);
+            }
+
             if (HasData(path + "-wal") || HasData(path + "-journal"))
                 throw new IOException("The destination database has pending journal data. The database was not replaced.");
             File.Delete(path + "-wal");
@@ -436,54 +420,239 @@ public sealed partial class TrafficStore : IDisposable
         if (rawDays is < 1 or > 3660) throw new ArgumentOutOfRangeException(nameof(rawDays));
         var cutoffLocal = TimeZoneInfo.ConvertTime(nowUtc, timeZone).Date.AddDays(-rawDays);
         var cutoff = CalendarPeriods.StartOfDayUtc(cutoffLocal, timeZone);
+        var cutoffEpoch = cutoff.ToUnixTimeSeconds();
+        var cutoffMs = cutoff.ToUnixTimeMilliseconds();
+
         using var transaction = connection.BeginTransaction(deferred: false);
         if (onlyIfDue)
         {
-            // The existing coverage boundary is transactional. Indexed probes also catch legacy/imported
-            // rows older than that boundary without scanning or re-aggregating the database on restart.
             using var due = HistoryCommand(transaction, """
                 SELECT EXISTS(SELECT 1 FROM collection_state WHERE id = 1 AND raw_history_from_utc < $cutoff)
-                    OR EXISTS(SELECT 1 FROM traffic_minute WHERE minute_utc < $cutoff)
-                    OR EXISTS(SELECT 1 FROM collection_sample WHERE captured_utc < $cutoff)
+                    OR EXISTS(SELECT 1 FROM traffic_minute WHERE minute_epoch < $cutoffEpoch)
+                    OR EXISTS(SELECT 1 FROM traffic_zero_span WHERE start_minute_epoch < $cutoffEpoch)
+                    OR EXISTS(SELECT 1 FROM collection_sample WHERE captured_epoch_ms < $cutoffMs)
                     OR EXISTS(SELECT 1 FROM collection_gap WHERE start_utc < $cutoff);
-                """, ("$cutoff", FormatTimestamp(cutoff)));
+                """, ("$cutoff", FormatTimestamp(cutoff)), ("$cutoffEpoch", cutoffEpoch), ("$cutoffMs", cutoffMs));
             if ((long)due.ExecuteScalar()! == 0) return new RetentionResult(0, 0);
         }
-        connection.CreateFunction("retention_day", (string timestamp) =>
+
+        long LocalDayEpoch(long epochSeconds)
         {
-            var utc = DateTimeOffset.Parse(timestamp, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+            var utc = DateTimeOffset.FromUnixTimeSeconds(epochSeconds);
+            var localDay = TimeZoneInfo.ConvertTime(utc, timeZone).Date;
+            return CalendarPeriods.StartOfDayUtc(localDay, timeZone).ToUnixTimeSeconds();
+        }
+
+        connection.CreateFunction("retention_day_epoch", (long epochSeconds) => LocalDayEpoch(epochSeconds), isDeterministic: true);
+        connection.CreateFunction("retention_day_ms", (long epochMs) =>
+        {
+            var utc = DateTimeOffset.FromUnixTimeMilliseconds(epochMs);
             var localDay = TimeZoneInfo.ConvertTime(utc, timeZone).Date;
             return FormatTimestamp(CalendarPeriods.StartOfDayUtc(localDay, timeZone));
         }, isDeterministic: true);
-        using var archive = connection.CreateCommand();
-        archive.Transaction = transaction;
-        archive.CommandText = """
-            INSERT INTO traffic_archive_day (
-                interface_id, day_utc, bytes_received, bytes_sent, interval_seconds,
-                peak_bytes_per_second, longest_interval_seconds)
-            SELECT interface_id, retention_day(minute_utc),
-                   SUM(bytes_received), SUM(bytes_sent), SUM(interval_seconds),
-                   MAX(peak_bytes_per_second), MAX(longest_interval_seconds)
-            FROM traffic_minute
-            WHERE minute_utc < $cutoff
-            GROUP BY interface_id, retention_day(minute_utc)
-            ON CONFLICT(interface_id, day_utc) DO UPDATE SET
-                bytes_received = bytes_received + excluded.bytes_received,
-                bytes_sent = bytes_sent + excluded.bytes_sent,
-                interval_seconds = interval_seconds + excluded.interval_seconds,
-                peak_bytes_per_second = MAX(peak_bytes_per_second, excluded.peak_bytes_per_second),
-                longest_interval_seconds = MAX(longest_interval_seconds, excluded.longest_interval_seconds);
-            """;
-        archive.Parameters.AddWithValue("$cutoff", FormatTimestamp(cutoff));
-        var days = archive.ExecuteNonQuery();
-        using var delete = connection.CreateCommand();
-        delete.Transaction = transaction;
-        delete.CommandText = "DELETE FROM traffic_minute WHERE minute_utc < $cutoff;";
-        delete.Parameters.AddWithValue("$cutoff", FormatTimestamp(cutoff));
-        var minutes = delete.ExecuteNonQuery();
+
+        // 1. Archive positive traffic minutes.
+        int daysWritten;
+        using (var archive = connection.CreateCommand())
+        {
+            archive.Transaction = transaction;
+            archive.CommandText = """
+                INSERT INTO traffic_archive_day (
+                    adapter_key, day_epoch, bytes_received, bytes_sent, interval_seconds,
+                    peak_bytes_per_second, longest_interval_seconds)
+                SELECT adapter_key, retention_day_epoch(minute_epoch),
+                       SUM(bytes_received), SUM(bytes_sent), SUM(interval_seconds),
+                       MAX(peak_bytes_per_second), MAX(longest_interval_seconds)
+                FROM traffic_minute
+                WHERE minute_epoch < $cutoffEpoch
+                GROUP BY adapter_key, retention_day_epoch(minute_epoch)
+                ON CONFLICT(adapter_key, day_epoch) DO UPDATE SET
+                    bytes_received = bytes_received + excluded.bytes_received,
+                    bytes_sent = bytes_sent + excluded.bytes_sent,
+                    interval_seconds = interval_seconds + excluded.interval_seconds,
+                    peak_bytes_per_second = MAX(peak_bytes_per_second, excluded.peak_bytes_per_second),
+                    longest_interval_seconds = MAX(longest_interval_seconds, excluded.longest_interval_seconds);
+                """;
+            archive.Parameters.AddWithValue("$cutoffEpoch", cutoffEpoch);
+            daysWritten = archive.ExecuteNonQuery();
+        }
+
+        int minutesArchived;
+        using (var delete = connection.CreateCommand())
+        {
+            delete.Transaction = transaction;
+            delete.CommandText = "DELETE FROM traffic_minute WHERE minute_epoch < $cutoffEpoch;";
+            delete.Parameters.AddWithValue("$cutoffEpoch", cutoffEpoch);
+            minutesArchived = delete.ExecuteNonQuery();
+        }
+
+        // 2. Archive zero-traffic spans (split any span straddling cutoff or sub-hour local midnight).
+        var (zeroIntervalsArchived, zeroDaysWritten) = RetainZeroSpans(cutoffEpoch, timeZone, LocalDayEpoch, transaction);
+        minutesArchived += zeroIntervalsArchived;
+        daysWritten += zeroDaysWritten;
+
         RetainCollectionHistory(cutoff, transaction);
         transaction.Commit();
-        return new RetentionResult(minutes, days);
+        return new RetentionResult(minutesArchived, daysWritten);
+    }
+
+    private (int IntervalsArchived, int DaysWritten) RetainZeroSpans(
+        long cutoffEpoch,
+        TimeZoneInfo timeZone,
+        Func<long, long> localDayEpoch,
+        SqliteTransaction transaction)
+    {
+        var intervalsArchived = 0;
+        var daysWritten = 0;
+
+        // First split any spans straddling cutoffEpoch (at most 1 per interface).
+        var straddling = new List<(long Key, long Start, long End, long Count, double TotalSec, double Longest)>();
+        using (var findStraddle = connection.CreateCommand())
+        {
+            findStraddle.Transaction = transaction;
+            findStraddle.CommandText = """
+                SELECT adapter_key, start_minute_epoch, end_minute_epoch, interval_count, total_interval_seconds, longest_interval_seconds
+                FROM traffic_zero_span
+                WHERE start_minute_epoch < $cutoff AND end_minute_epoch >= $cutoff;
+                """;
+            findStraddle.Parameters.AddWithValue("$cutoff", cutoffEpoch);
+            using var reader = findStraddle.ExecuteReader();
+            while (reader.Read())
+                straddling.Add((reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2),
+                    reader.GetInt64(3), reader.GetDouble(4), reader.GetDouble(5)));
+        }
+
+        foreach (var span in straddling)
+        {
+            var spanMinutes = (span.End - span.Start) / 60 + 1;
+            var beforeCount = spanMinutes == span.Count
+                ? (cutoffEpoch - span.Start) / 60
+                : Math.Clamp((long)Math.Round(span.Count * ((double)(cutoffEpoch - span.Start) / Math.Max(60, span.End - span.Start + 60))), 1, span.Count - 1);
+            var afterCount = span.Count - beforeCount;
+            var beforeSec = span.TotalSec * beforeCount / span.Count;
+            var afterSec = Math.Max(0, span.TotalSec - beforeSec);
+
+            daysWritten += ArchiveZeroSegment(span.Key, localDayEpoch(span.Start), beforeSec, span.Longest, transaction);
+            intervalsArchived += (int)beforeCount;
+
+            using var replace = connection.CreateCommand();
+            replace.Transaction = transaction;
+            replace.CommandText = """
+                DELETE FROM traffic_zero_span WHERE adapter_key = $k AND start_minute_epoch = $oldStart;
+                INSERT INTO traffic_zero_span (adapter_key, start_minute_epoch, end_minute_epoch, interval_count, total_interval_seconds, longest_interval_seconds)
+                VALUES ($k, $newStart, $end, $count, $sec, $long);
+                """;
+            replace.Parameters.AddWithValue("$k", span.Key);
+            replace.Parameters.AddWithValue("$oldStart", span.Start);
+            replace.Parameters.AddWithValue("$newStart", cutoffEpoch);
+            replace.Parameters.AddWithValue("$end", span.End);
+            replace.Parameters.AddWithValue("$count", afterCount);
+            replace.Parameters.AddWithValue("$sec", afterSec);
+            replace.Parameters.AddWithValue("$long", span.Longest);
+            replace.ExecuteNonQuery();
+        }
+
+        // Now archive all spans strictly before cutoffEpoch.
+        var hasWholeHourOffset = timeZone.BaseUtcOffset.Minutes == 0 &&
+            (!timeZone.SupportsDaylightSavingTime || timeZone.GetAdjustmentRules().All(r => r.DaylightDelta.Minutes == 0));
+
+        if (hasWholeHourOffset)
+        {
+            // Every UTC-hour-bounded span falls completely within one local calendar day.
+            using var countCmd = connection.CreateCommand();
+            countCmd.Transaction = transaction;
+            countCmd.CommandText = "SELECT COALESCE(SUM(interval_count), 0) FROM traffic_zero_span WHERE end_minute_epoch < $cutoff;";
+            countCmd.Parameters.AddWithValue("$cutoff", cutoffEpoch);
+            intervalsArchived += Convert.ToInt32(countCmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+
+            using var archiveZero = connection.CreateCommand();
+            archiveZero.Transaction = transaction;
+            archiveZero.CommandText = """
+                INSERT INTO traffic_archive_day (
+                    adapter_key, day_epoch, bytes_received, bytes_sent, interval_seconds,
+                    peak_bytes_per_second, longest_interval_seconds)
+                SELECT adapter_key, retention_day_epoch(start_minute_epoch),
+                       0, 0, SUM(total_interval_seconds),
+                       0.0, MAX(longest_interval_seconds)
+                FROM traffic_zero_span
+                WHERE end_minute_epoch < $cutoff
+                GROUP BY adapter_key, retention_day_epoch(start_minute_epoch)
+                ON CONFLICT(adapter_key, day_epoch) DO UPDATE SET
+                    interval_seconds = interval_seconds + excluded.interval_seconds,
+                    longest_interval_seconds = MAX(longest_interval_seconds, excluded.longest_interval_seconds);
+                DELETE FROM traffic_zero_span WHERE end_minute_epoch < $cutoff;
+                """;
+            archiveZero.Parameters.AddWithValue("$cutoff", cutoffEpoch);
+            daysWritten += archiveZero.ExecuteNonQuery();
+        }
+        else
+        {
+            // Sub-hour offset timezones (e.g., UTC+05:30): split any span straddling local midnight.
+            var rows = new List<(long Key, long Start, long End, long Count, double TotalSec, double Longest)>();
+            using (var readCmd = connection.CreateCommand())
+            {
+                readCmd.Transaction = transaction;
+                readCmd.CommandText = """
+                    SELECT adapter_key, start_minute_epoch, end_minute_epoch, interval_count, total_interval_seconds, longest_interval_seconds
+                    FROM traffic_zero_span WHERE end_minute_epoch < $cutoff;
+                    """;
+                readCmd.Parameters.AddWithValue("$cutoff", cutoffEpoch);
+                using var reader = readCmd.ExecuteReader();
+                while (reader.Read())
+                    rows.Add((reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2),
+                        reader.GetInt64(3), reader.GetDouble(4), reader.GetDouble(5)));
+            }
+
+            foreach (var span in rows)
+            {
+                var startDay = localDayEpoch(span.Start);
+                var endDay = localDayEpoch(span.End);
+                if (startDay == endDay)
+                {
+                    daysWritten += ArchiveZeroSegment(span.Key, startDay, span.TotalSec, span.Longest, transaction);
+                }
+                else
+                {
+                    var nextDayStart = CalendarPeriods.StartOfDayUtc(
+                        TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(span.Start), timeZone).Date.AddDays(1),
+                        timeZone).ToUnixTimeSeconds();
+                    var beforeCount = Math.Clamp((nextDayStart - span.Start) / 60, 1, span.Count - 1);
+                    var beforeSec = span.TotalSec * beforeCount / span.Count;
+                    var afterSec = Math.Max(0, span.TotalSec - beforeSec);
+                    daysWritten += ArchiveZeroSegment(span.Key, startDay, beforeSec, span.Longest, transaction);
+                    daysWritten += ArchiveZeroSegment(span.Key, endDay, afterSec, span.Longest, transaction);
+                }
+                intervalsArchived += (int)span.Count;
+            }
+
+            using var delCmd = connection.CreateCommand();
+            delCmd.Transaction = transaction;
+            delCmd.CommandText = "DELETE FROM traffic_zero_span WHERE end_minute_epoch < $cutoff;";
+            delCmd.Parameters.AddWithValue("$cutoff", cutoffEpoch);
+            delCmd.ExecuteNonQuery();
+        }
+
+        return (intervalsArchived, daysWritten);
+    }
+
+    private int ArchiveZeroSegment(long adapterKey, long dayEpoch, double seconds, double longest, SqliteTransaction transaction)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = """
+            INSERT INTO traffic_archive_day (
+                adapter_key, day_epoch, bytes_received, bytes_sent, interval_seconds,
+                peak_bytes_per_second, longest_interval_seconds)
+            VALUES ($k, $d, 0, 0, $sec, 0.0, $long)
+            ON CONFLICT(adapter_key, day_epoch) DO UPDATE SET
+                interval_seconds = interval_seconds + excluded.interval_seconds,
+                longest_interval_seconds = MAX(longest_interval_seconds, excluded.longest_interval_seconds);
+            """;
+        cmd.Parameters.AddWithValue("$k", adapterKey);
+        cmd.Parameters.AddWithValue("$d", dayEpoch);
+        cmd.Parameters.AddWithValue("$sec", seconds);
+        cmd.Parameters.AddWithValue("$long", longest);
+        return cmd.ExecuteNonQuery();
     }
 
     public void Vacuum()
@@ -500,12 +669,12 @@ public sealed partial class TrafficStore : IDisposable
 
     internal int ReadSchemaVersion() => TrafficDatabaseSchema.ReadVersion(connection);
 
-    private (long Received, long Sent, DateTimeOffset LastSeen)? ReadState(string interfaceId, SqliteTransaction transaction)
+    private (long AdapterKey, long Received, long Sent, DateTimeOffset LastSeen, string Type)? ReadState(string interfaceId, SqliteTransaction transaction)
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            SELECT last_received, last_sent, last_seen_utc
+            SELECT adapter_key, last_received, last_sent, last_seen_utc, type
             FROM adapter_state
             WHERE interface_id = $interfaceId;
             """;
@@ -513,29 +682,54 @@ public sealed partial class TrafficStore : IDisposable
 
         using var reader = command.ExecuteReader();
         return reader.Read()
-            ? (reader.GetInt64(0), reader.GetInt64(1),
-                DateTimeOffset.Parse(reader.GetString(2), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind))
+            ? (reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2),
+                ParseTimestamp(reader.GetString(3)), reader.GetString(4))
             : null;
     }
 
-    private void WriteState(NetworkInterfaceSnapshot snapshot, SqliteTransaction transaction)
+    private long EnsureAdapterKey(NetworkInterfaceSnapshot snapshot, SqliteTransaction transaction)
+    {
+        using var nextCmd = connection.CreateCommand();
+        nextCmd.Transaction = transaction;
+        nextCmd.CommandText = "SELECT COALESCE(MAX(adapter_key), 0) + 1 FROM adapter_state;";
+        var nextKey = Convert.ToInt64(nextCmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+
+        using var insert = connection.CreateCommand();
+        insert.Transaction = transaction;
+        insert.CommandText = """
+            INSERT INTO adapter_state (
+                interface_id, adapter_key, name, description, type, last_received, last_sent, last_seen_utc, last_observed_active)
+            VALUES ($id, $key, $name, $description, $type, $received, $sent, $seen, 1);
+            """;
+        insert.Parameters.AddWithValue("$id", snapshot.Id);
+        insert.Parameters.AddWithValue("$key", nextKey);
+        insert.Parameters.AddWithValue("$name", snapshot.Name);
+        insert.Parameters.AddWithValue("$description", snapshot.Description);
+        insert.Parameters.AddWithValue("$type", snapshot.Type);
+        insert.Parameters.AddWithValue("$received", snapshot.BytesReceived);
+        insert.Parameters.AddWithValue("$sent", snapshot.BytesSent);
+        insert.Parameters.AddWithValue("$seen", FormatTimestamp(snapshot.CapturedAt));
+        insert.ExecuteNonQuery();
+        return nextKey;
+    }
+
+    private void WriteState(NetworkInterfaceSnapshot snapshot, long adapterKey, SqliteTransaction transaction)
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            INSERT INTO adapter_state (
-                interface_id, name, description, type, last_received, last_sent, last_seen_utc, last_observed_active)
-            VALUES ($id, $name, $description, $type, $received, $sent, $seen, 1)
-            ON CONFLICT(interface_id) DO UPDATE SET
-                name = excluded.name,
-                description = excluded.description,
-                type = excluded.type,
-                last_received = excluded.last_received,
-                last_sent = excluded.last_sent,
-                last_seen_utc = excluded.last_seen_utc,
-                last_observed_active = 1;
+            UPDATE adapter_state SET
+                name = $name,
+                description = $description,
+                type = $type,
+                last_received = $received,
+                last_sent = $sent,
+                last_seen_utc = $seen,
+                last_observed_active = 1
+            WHERE interface_id = $id AND adapter_key = $key;
             """;
         command.Parameters.AddWithValue("$id", snapshot.Id);
+        command.Parameters.AddWithValue("$key", adapterKey);
         command.Parameters.AddWithValue("$name", snapshot.Name);
         command.Parameters.AddWithValue("$description", snapshot.Description);
         command.Parameters.AddWithValue("$type", snapshot.Type);
@@ -545,39 +739,214 @@ public sealed partial class TrafficStore : IDisposable
         command.ExecuteNonQuery();
     }
 
-    private void AddToMinute(
-        NetworkInterfaceSnapshot snapshot,
+    private void AddPositiveMeasurement(
+        long adapterKey,
+        DateTimeOffset capturedAt,
         long received,
         long sent,
         double intervalSeconds,
         SqliteTransaction transaction)
     {
-        var utc = snapshot.CapturedAt.UtcDateTime;
-        var minute = new DateTimeOffset(
-            utc.Year, utc.Month, utc.Day, utc.Hour, utc.Minute, 0, TimeSpan.Zero);
+        var minuteEpoch = TrafficDatabaseSchema.FloorToMinuteEpoch(capturedAt);
+        var carriedSeconds = ConsumeTrailingZeroMinute(adapterKey, minuteEpoch, out var carriedLongest, transaction);
+        var totalSeconds = intervalSeconds + carriedSeconds;
+        var longest = Math.Max(intervalSeconds, carriedLongest);
         var peakBytesPerSecond = (received + sent) / Math.Max(1, intervalSeconds);
 
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
             INSERT INTO traffic_minute (
-                interface_id, minute_utc, bytes_received, bytes_sent, interval_seconds,
+                adapter_key, minute_epoch, bytes_received, bytes_sent, interval_seconds,
                 peak_bytes_per_second, longest_interval_seconds)
-            VALUES ($id, $minute, $received, $sent, $intervalSeconds, $peak, $intervalSeconds)
-            ON CONFLICT(interface_id, minute_utc) DO UPDATE SET
+            VALUES ($key, $minute, $received, $sent, $intervalSeconds, $peak, $longest)
+            ON CONFLICT(adapter_key, minute_epoch) DO UPDATE SET
                 bytes_received = bytes_received + excluded.bytes_received,
                 bytes_sent = bytes_sent + excluded.bytes_sent,
                 interval_seconds = interval_seconds + excluded.interval_seconds,
                 peak_bytes_per_second = MAX(peak_bytes_per_second, excluded.peak_bytes_per_second),
                 longest_interval_seconds = MAX(longest_interval_seconds, excluded.longest_interval_seconds);
             """;
-        command.Parameters.AddWithValue("$id", snapshot.Id);
-        command.Parameters.AddWithValue("$minute", FormatTimestamp(minute));
+        command.Parameters.AddWithValue("$key", adapterKey);
+        command.Parameters.AddWithValue("$minute", minuteEpoch);
         command.Parameters.AddWithValue("$received", received);
         command.Parameters.AddWithValue("$sent", sent);
-        command.Parameters.AddWithValue("$intervalSeconds", intervalSeconds);
+        command.Parameters.AddWithValue("$intervalSeconds", totalSeconds);
         command.Parameters.AddWithValue("$peak", peakBytesPerSecond);
+        command.Parameters.AddWithValue("$longest", longest);
         command.ExecuteNonQuery();
+    }
+
+    private double ConsumeTrailingZeroMinute(
+        long adapterKey,
+        long minuteEpoch,
+        out double carriedLongest,
+        SqliteTransaction transaction)
+    {
+        carriedLongest = 0;
+        using var find = connection.CreateCommand();
+        find.Transaction = transaction;
+        find.CommandText = """
+            SELECT start_minute_epoch, end_minute_epoch, interval_count, total_interval_seconds, longest_interval_seconds
+            FROM traffic_zero_span
+            WHERE adapter_key = $key AND end_minute_epoch = $minute
+            ORDER BY start_minute_epoch DESC LIMIT 1;
+            """;
+        find.Parameters.AddWithValue("$key", adapterKey);
+        find.Parameters.AddWithValue("$minute", minuteEpoch);
+
+        long start, end, count;
+        double totalSec, longest;
+        using (var reader = find.ExecuteReader())
+        {
+            if (!reader.Read()) return 0;
+            start = reader.GetInt64(0);
+            end = reader.GetInt64(1);
+            count = reader.GetInt64(2);
+            totalSec = reader.GetDouble(3);
+            longest = reader.GetDouble(4);
+        }
+
+        if (start == end)
+        {
+            using var del = connection.CreateCommand();
+            del.Transaction = transaction;
+            del.CommandText = "DELETE FROM traffic_zero_span WHERE adapter_key = $key AND start_minute_epoch = $start;";
+            del.Parameters.AddWithValue("$key", adapterKey);
+            del.Parameters.AddWithValue("$start", start);
+            del.ExecuteNonQuery();
+            carriedLongest = longest;
+            return totalSec;
+        }
+
+        // Remove the single trailing minute from the contiguous span.
+        var removedSec = totalSec / count;
+        using var upd = connection.CreateCommand();
+        upd.Transaction = transaction;
+        upd.CommandText = """
+            UPDATE traffic_zero_span SET
+                end_minute_epoch = $newEnd,
+                interval_count = $newCount,
+                total_interval_seconds = $newTotal
+            WHERE adapter_key = $key AND start_minute_epoch = $start;
+            """;
+        upd.Parameters.AddWithValue("$newEnd", end - 60);
+        upd.Parameters.AddWithValue("$newCount", count - 1);
+        upd.Parameters.AddWithValue("$newTotal", Math.Max(0, totalSec - removedSec));
+        upd.Parameters.AddWithValue("$key", adapterKey);
+        upd.Parameters.AddWithValue("$start", start);
+        upd.ExecuteNonQuery();
+        carriedLongest = removedSec;
+        return removedSec;
+    }
+
+    private void AddZeroMeasurement(
+        long adapterKey,
+        DateTimeOffset capturedAt,
+        double intervalSeconds,
+        SqliteTransaction transaction)
+    {
+        var minuteEpoch = TrafficDatabaseSchema.FloorToMinuteEpoch(capturedAt);
+
+        // If a positive row already exists for this minute, keep it positive and fold in the duration.
+        using (var updatePos = connection.CreateCommand())
+        {
+            updatePos.Transaction = transaction;
+            updatePos.CommandText = """
+                UPDATE traffic_minute SET
+                    interval_seconds = interval_seconds + $sec,
+                    longest_interval_seconds = MAX(longest_interval_seconds, $sec)
+                WHERE adapter_key = $key AND minute_epoch = $minute;
+                """;
+            updatePos.Parameters.AddWithValue("$sec", intervalSeconds);
+            updatePos.Parameters.AddWithValue("$key", adapterKey);
+            updatePos.Parameters.AddWithValue("$minute", minuteEpoch);
+            if (updatePos.ExecuteNonQuery() > 0) return;
+        }
+
+        // Check the latest zero span for this adapter to see if we can extend it in-place.
+        using (var find = connection.CreateCommand())
+        {
+            find.Transaction = transaction;
+            find.CommandText = """
+                SELECT start_minute_epoch, end_minute_epoch, interval_count, total_interval_seconds, longest_interval_seconds
+                FROM traffic_zero_span
+                WHERE adapter_key = $key
+                ORDER BY start_minute_epoch DESC LIMIT 1;
+                """;
+            find.Parameters.AddWithValue("$key", adapterKey);
+            using var reader = find.ExecuteReader();
+            if (reader.Read())
+            {
+                var start = reader.GetInt64(0);
+                var end = reader.GetInt64(1);
+                var count = reader.GetInt64(2);
+                var totalSec = reader.GetDouble(3);
+                var longest = reader.GetDouble(4);
+                reader.Close();
+
+                if (start == minuteEpoch && end == minuteEpoch)
+                {
+                    using var updSame = connection.CreateCommand();
+                    updSame.Transaction = transaction;
+                    updSame.CommandText = """
+                        UPDATE traffic_zero_span SET
+                            total_interval_seconds = total_interval_seconds + $sec,
+                            longest_interval_seconds = MAX(longest_interval_seconds, $sec)
+                        WHERE adapter_key = $key AND start_minute_epoch = $start;
+                        """;
+                    updSame.Parameters.AddWithValue("$sec", intervalSeconds);
+                    updSame.Parameters.AddWithValue("$key", adapterKey);
+                    updSame.Parameters.AddWithValue("$start", start);
+                    updSame.ExecuteNonQuery();
+                    return;
+                }
+
+                if (TrafficDatabaseSchema.CanExtendZeroSpan(start, end, count, totalSec, longest, minuteEpoch, intervalSeconds, intervalSeconds))
+                {
+                    using var extend = connection.CreateCommand();
+                    extend.Transaction = transaction;
+                    extend.CommandText = """
+                        UPDATE traffic_zero_span SET
+                            end_minute_epoch = $newEnd,
+                            interval_count = interval_count + 1,
+                            total_interval_seconds = total_interval_seconds + $sec,
+                            longest_interval_seconds = MAX(longest_interval_seconds, $sec)
+                        WHERE adapter_key = $key AND start_minute_epoch = $start;
+                        """;
+                    extend.Parameters.AddWithValue("$newEnd", minuteEpoch);
+                    extend.Parameters.AddWithValue("$sec", intervalSeconds);
+                    extend.Parameters.AddWithValue("$key", adapterKey);
+                    extend.Parameters.AddWithValue("$start", start);
+                    extend.ExecuteNonQuery();
+                    return;
+                }
+            }
+        }
+
+        // Start a new zero span (isolated gap, new UTC hour, or first zero interval).
+        using var insert = connection.CreateCommand();
+        insert.Transaction = transaction;
+        insert.CommandText = """
+            INSERT INTO traffic_zero_span (
+                adapter_key, start_minute_epoch, end_minute_epoch, interval_count,
+                total_interval_seconds, longest_interval_seconds)
+            VALUES ($key, $minute, $minute, 1, $sec, $sec)
+            ON CONFLICT(adapter_key, start_minute_epoch) DO UPDATE SET
+                total_interval_seconds = total_interval_seconds + excluded.total_interval_seconds,
+                longest_interval_seconds = MAX(longest_interval_seconds, excluded.longest_interval_seconds);
+            """;
+        insert.Parameters.AddWithValue("$key", adapterKey);
+        insert.Parameters.AddWithValue("$minute", minuteEpoch);
+        insert.Parameters.AddWithValue("$sec", intervalSeconds);
+        insert.ExecuteNonQuery();
+    }
+
+    private static bool HasIdentityTypeChanged(string previousType, string currentType)
+    {
+        if (string.IsNullOrWhiteSpace(previousType) || string.IsNullOrWhiteSpace(currentType)) return false;
+        if (string.Equals(previousType, currentType, StringComparison.OrdinalIgnoreCase)) return false;
+        return previousType is "Loopback" or "Tunnel" || currentType is "Loopback" or "Tunnel";
     }
 
     private static string FormatTimestamp(DateTimeOffset value)

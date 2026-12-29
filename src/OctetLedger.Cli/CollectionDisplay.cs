@@ -26,6 +26,8 @@ internal static class CollectionDisplay
         "interface_not_observed" => "interface not observed",
         "interface_not_up" => "interface reported down",
         "counter_reset" => "counter reset; preceding volume cannot be recovered",
+        "interface_identity_changed" => "interface identity/type changed; counters rebaselined",
+        "counter_unavailable" => "counter reading unavailable/negative; counters rebaselined",
         "clock_not_advanced" => "clock did not advance; counters rebaselined",
         "no_active_interfaces" => "no active interface",
         "unknown_coverage" => "coverage unknown (legacy or retained daily detail)",

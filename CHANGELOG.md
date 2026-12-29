@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.14.0 (Unreleased — M1 local)
+
+### Storage efficiency & SQLite schema v7
+
+- Migrate SQLite schema from v6 to v7 (`application_id = OLDG`, `user_version = 7`) while preserving all measurement semantics:
+  - Add compact integer `adapter_key` on `adapter_state`.
+  - Store positive intervals in `WITHOUT ROWID` `traffic_minute(adapter_key, minute_epoch)` with index `ix_traffic_minute_time`.
+  - Compress contiguous measured zero-traffic intervals per UTC hour into `WITHOUT ROWID` `traffic_zero_span` (`55s <= interval <= 90s`; gaps and isolated readings remain unmerged).
+  - Convert `traffic_archive_day` to `WITHOUT ROWID` `(adapter_key, day_epoch)` with index `ix_traffic_archive_day_time`.
+  - Store `collection_sample.captured_epoch_ms` as an integer timestamp with index `ix_collection_sample_time`.
+- Implement safe WAL-compatible transactional migration from v1–v6 to v7 with free-disk-space check, verified pre-migration online backup (`.pre-v<X>-to-v7.bak`), atomic table swap, before/after aggregate verification, and automatic rollback on failure.
+- Preserve exact zero-vs-missing semantics across retention (including splitting zero spans across retention cutoffs and sub-hour timezone midnights).
+
+### Shared query APIs (`OctetLedger.Core`)
+
+- Add `TrafficStoreQueries.cs` with additive, cancellable public APIs: `GetFirstAvailableDateUtc`, `GetLastAvailableDateUtc`, `GetHistoryBounds`, `ListInterfaces`, `GetCollectionStatus`, `ReadUnmeasuredPeriods`, `ReadBucketsRange`, `ReadBucketsPage` (keyset pagination), `StreamBucketsAsync`, `QueryAggregated` (`Hour`/`Day`/`Week`/`Month`/`Total`), `GetStorageStatistics`, and non-blocking `RunMaintenance` (passive WAL checkpoint + `PRAGMA optimize`).
+- Preserve all v0.13.0 public APIs on `TrafficStore`.
+
+### Network engine reliability & POSIX restore hardening
+
+- **Linux SR-IOV**: parse `IFF_SLAVE` (`0x0800`) in `LinuxNetlinkParser`, resolve `/sys/class/net/<if>/master` in the `/proc/net/dev` fallback, add `NetworkInterfaceSample.IsSlave` and `MeasurementBoundaryRole.ExcludedSlave`, exclude enslaved SR-IOV interfaces whose `IFLA_MASTER` is a counted physical interface from default totals (without excluding bridge/bond slaves or deduplicating by MAC), and add sample-aware `NetworkInterfaceSelector.SelectPrimary`.
+- **macOS**: validate `sockaddr_dl.sdl_len >= 6` before reading index/type and add explicit ABI assertions returning non-zero on mismatch in `scripts/probes/macos_ifmib_check.c`.
+- **Multi-VPN**: document overlapping-traffic limitation when multiple VPN/tunnel interfaces are active simultaneously.
+- **Continuity**: rebaseline with explicit `interface_identity_changed` and `counter_unavailable` gaps on ID/type changes or negative counter readings.
+- **POSIX restore locking**: add non-mutating SQLite `BEGIN EXCLUSIVE; ROLLBACK;` lock probe alongside `flock` (`FileShare.None`) when the destination has a valid SQLite header.
+
+### Benchmarks & documentation
+
+- Add reproducible benchmark harness (`tests/OctetLedger.Benchmarks`) comparing v0.13.0 vs v0.14.0 across 1–20 interfaces and 4d–5y histories, plus synthetic v6-to-v7 migration benchmark.
+- Add `docs/architecture-v0.14.0.md` and `docs/octelyo-integration-v0.14.0.md`.
+
 ## 0.13.0
 
 ### Cross-platform common engine (`OctetLedger.Core`)

@@ -50,6 +50,8 @@ elif [[ "$OS_NAME" == "Darwin" ]]; then
     "$BIN" interfaces --all | tee "$EVIDENCE_DIR/interfaces-$RUNTIME.txt"
     echo "=== macOS >4 GiB COUNTER CHECK (from netstat -ib) ==="
     awk 'NR==1 || ($7 > 4294967295) || ($10 > 4294967295) {print}' "$EVIDENCE_DIR/ref-netstat-ib-$RUNTIME.txt" | tee "$EVIDENCE_DIR/macos-gt4gib-$RUNTIME.txt"
+    echo "=== macOS INTERFACES DIAGNOSTIC (IFMIB_IFDATA) ==="
+    "$BIN" diagnostics preview --data-dir "$DATA_DIR" > "$EVIDENCE_DIR/macos-diagnostics-pre-$RUNTIME.json" 2>/dev/null || true
 fi
 
 echo "=== DYNAMIC VIRTUAL INTERFACES CHECK (Linux CI only) ==="

@@ -188,12 +188,11 @@ public class TrafficStoreTests
                 using var command = writer.CreateCommand();
                 command.CommandText = """
                     INSERT INTO traffic_archive_day
-                    (interface_id, day_utc, bytes_received, bytes_sent, interval_seconds, peak_bytes_per_second, longest_interval_seconds)
-                    VALUES ($interface, $timestamp, 3000, 1000, 86400, 40, 1200);
+                    (adapter_key, day_epoch, bytes_received, bytes_sent, interval_seconds, peak_bytes_per_second, longest_interval_seconds)
+                    VALUES ((SELECT adapter_key FROM adapter_state WHERE interface_id = $interface), $epoch, 3000, 1000, 86400, 40, 1200);
                     """;
                 command.Parameters.AddWithValue("$interface", raw.InterfaceId);
-                var legacyTimestamp = earliest.ToString("yyyy-MM-dd'T'HH:mm:sszzz", System.Globalization.CultureInfo.InvariantCulture);
-                command.Parameters.AddWithValue("$timestamp", legacyTimestamp);
+                command.Parameters.AddWithValue("$epoch", earliest.ToUnixTimeSeconds());
                 command.ExecuteNonQuery();
             }
 
@@ -459,8 +458,8 @@ public class TrafficStoreTests
                 using var command = connection.CreateCommand();
                 command.CommandText = """
                     PRAGMA foreign_keys = OFF;
-                    INSERT INTO traffic_minute(interface_id, minute_utc, bytes_received, bytes_sent)
-                    VALUES ('missing', '2026-01-01T00:00:00.0000000+00:00', 123, 456);
+                    INSERT INTO traffic_minute(adapter_key, minute_epoch, bytes_received, bytes_sent, interval_seconds, peak_bytes_per_second, longest_interval_seconds)
+                    VALUES (999, 1767225600, 123, 456, 60, 10, 60);
                     """;
                 command.ExecuteNonQuery();
             }
@@ -491,11 +490,11 @@ public class TrafficStoreTests
             }.ToString());
             connection.Open();
             using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;";
+            command.ExecuteNonQuery();
             command.CommandText = """
-                PRAGMA journal_mode = WAL;
-                PRAGMA wal_autocheckpoint = 0;
-                INSERT INTO traffic_minute(interface_id, minute_utc, bytes_received, bytes_sent)
-                VALUES ('test-interface', '2026-01-01T00:00:00.0000000+00:00', 123, 456);
+                INSERT INTO traffic_minute(adapter_key, minute_epoch, bytes_received, bytes_sent, interval_seconds, peak_bytes_per_second, longest_interval_seconds)
+                VALUES ((SELECT adapter_key FROM adapter_state WHERE interface_id = 'test-interface'), 1767225600, 123, 456, 60, 10, 60);
                 """;
             command.ExecuteNonQuery();
 

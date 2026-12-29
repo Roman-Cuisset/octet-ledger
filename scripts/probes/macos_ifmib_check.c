@@ -37,5 +37,16 @@ int main(void) {
            offsetof(struct ifaddrs, ifa_flags),
            offsetof(struct ifaddrs, ifa_addr),
            offsetof(struct ifaddrs, ifa_data));
+    if (sizeof(struct ifmibdata) != 180 ||
+        offsetof(struct ifmibdata, ifmd_flags) != 20 ||
+        offsetof(struct ifmibdata, ifmd_data) != 52 ||
+        sizeof(struct if_data64) != 128 ||
+        offsetof(struct if_data64, ifi_ibytes) != 64 ||
+        offsetof(struct if_data64, ifi_obytes) != 72 ||
+        offsetof(struct if_data64, ifi_baudrate) != 16) {
+        fprintf(stderr, "ABI mismatch detected against MacOsMibParser expectations!\n");
+        return 1;
+    }
+    printf("MACOS_ABI_OK=1\n");
     return 0;
 }
