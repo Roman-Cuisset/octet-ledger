@@ -315,25 +315,33 @@ public sealed partial class TrafficStore : IDisposable
 
         static bool HasData(string file) => File.Exists(file) && new FileInfo(file).Length > 0;
 
-        static bool HasSqliteHeader(string file)
+        static bool HasSqliteHeader(FileStream stream)
         {
+            var originalPosition = stream.Position;
             try
             {
-                using var stream = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (stream.Length < 16) return false;
+                stream.Position = 0;
                 Span<byte> header = stackalloc byte[16];
-                return stream.Read(header) == 16 && header.SequenceEqual(SqliteHeaderMagic);
+                stream.ReadExactly(header);
+                return header.SequenceEqual(SqliteHeaderMagic);
             }
             catch (IOException)
             {
                 return false;
             }
+            finally
+            {
+                stream.Position = originalPosition;
+            }
         }
 
-        static void ProbePosixSqliteLock(string databasePath)
+        static void ProbePosixSqliteLock(string databasePath, FileStream guardStream)
         {
             // POSIX flock (FileShare.None) and SQLite fcntl byte-range locks are independent.
+            // Read the header from the already-open guard stream so Linux flock does not self-conflict.
             // Probe for active SQLite transactions (read or write) without mutating valid or corrupt files.
-            if (OperatingSystem.IsWindows() || !HasSqliteHeader(databasePath))
+            if (OperatingSystem.IsWindows() || !HasSqliteHeader(guardStream))
                 return;
 
             try
@@ -348,7 +356,7 @@ public sealed partial class TrafficStore : IDisposable
                 }.ToString());
                 probe.Open();
                 using var cmd = probe.CreateCommand();
-                cmd.CommandText = "BEGIN EXCLUSIVE; ROLLBACK;";
+                cmd.CommandText = "PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE; ROLLBACK;";
                 cmd.ExecuteNonQuery();
             }
             catch (SqliteException exception) when (exception.SqliteErrorCode is 5 or 6) // SQLITE_BUSY / SQLITE_LOCKED
@@ -395,7 +403,7 @@ public sealed partial class TrafficStore : IDisposable
             }
             else
             {
-                ProbePosixSqliteLock(path);
+                ProbePosixSqliteLock(path, guard);
             }
 
             if (HasData(path + "-wal") || HasData(path + "-journal"))
