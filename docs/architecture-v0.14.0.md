@@ -1,6 +1,6 @@
 # OctetLedger v0.14.0 — Architecture stockage v7, API de requêtes et fiabilité réseau
 
-> Statut : **M1 implémentée localement** (non publiée ; en attente de la qualification multiplateforme M2 et de l'autorisation de publication M3).
+> Statut : **M2 qualifiée nativement sur 6/6 architectures** (commit `0c85472`, GitHub Actions [`52512997092`](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52512997092) ; non publiée, en attente de l'autorisation M3).
 
 ## 1. Résumé des choix d'architecture
 
@@ -87,11 +87,16 @@ Nouvelles API de consultation sur la base 5 ans (36,48 Mio) :
 - `GetCollectionStatus()` : **0,71 ms** (2,1 Kio alloués)
 - `ReadBucketsRange` (1 interface, 1 jour, sans zéros) : **6,39 ms** (226,5 Kio alloués vs 4 761 Kio en v0.13.0)
 
-## 6. Travaux restant à qualifier en M2
+## 6. Résultats de qualification native M2 et limites résiduelles
 
-- Exécution native complète sur les 6 architectures CI (`win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`) avec le SDK `10.0.405` de `global.json` (incluant `dotnet format --verify-no-changes`).
-- Validation native SR-IOV sur VM Linux cloud (`enP*` + `eth0`, capture `ip -s link` et `octetledger interfaces`).
-- Validation native macOS `macos_ifmib_check.c` (code retour 0) et observation réelle de compteurs > 4 Gio si disponible.
-- Validation native POSIX des verrous `Restore` sous Linux et macOS.
-- Matrice complète de benchmarks (`--mode full`) et tests de cycle de vie Windows/Unix.
-- Audit d'optimisation éventuel de `ReadBucketsPage` (poussée de `LIMIT` dans chaque branche du `UNION ALL` pour passer sous 5 ms sur les bases 90 j / 5 ans).
+- **Correctifs découverts et corrigés pendant la M2** :
+  1. Validation référentielle des orphelins déplacée **avant** la sauvegarde préalable dans `TrafficDatabaseSchema.Initialize` (rejet rapide `InvalidDataException` sans écrire de `.bak` inutile).
+  2. Gestion des ouvertures/migrations concurrentes (`CreatePreMigrationBackup` réutilise une sauvegarde valide existante et évite la course `File.Move(..., overwrite: false)`).
+  3. Lecture de l'en-tête SQLite directement sur le `FileStream` `guard` déjà ouvert pour éviter l'auto-conflit `flock` sous Linux.
+  4. Exécution séparée de `PRAGMA busy_timeout = 0;`, `BEGIN EXCLUSIVE;` et `ROLLBACK;` (`Microsoft.Data.Sqlite` `ExecuteNonQuery()` pouvait s'arrêter après la ligne retournée par `PRAGMA`).
+  5. Libération temporaire du verrou `flock` `guard` autour de la sonde `ProbePosixSqliteLock` pour éviter l'auto-conflit `libsqlite3` sur macOS Darwin (ré-acquis immédiatement avant `File.Replace`).
+- **Compaction explicite (`VACUUM`)** : sur une base synthétique v6 de 10 jours / 10 interfaces (`35,64 Mio`, `144 000` lignes), la migration produit `38,76 Mio` (`8 906` pages libres / `34,79 Mio` réutilisables) en `8,84 s`, et `octetledger db vacuum` réduit le fichier à **`3,64 Mio`** (`-89,8 %` vs v6) en `0,29 s` avec `0` page libre et intégrité exacte.
+- **Limites résiduelles documentées** :
+  - **macOS > 4 Gio en trafic réel** : sonde ABI validée nativement (`MACOS_ABI_OK=1` sur Intel et Apple Silicon) et parsing 64 bits > 1 Tio validé par tests unitaires ; les runners CI n'ont transféré que ~111 Mio sur `en0`.
+  - **Restauration POSIX** : refuse les transactions SQLite actives (lecture/écriture) et verrous `flock`, mais POSIX ne bloque pas `rename()` contre une connexion externe tiers *inactive* et conserve une fenêtre TOCTOU théorique entre la sonde et le `File.Replace`.
+  - **Listing CLI `octetledger interfaces`** : affiche intentionnellement les compteurs individuels de `eth0` et de l'esclave SR-IOV `enP*` (parité avec `ip link`) ; la déduplication SR-IOV s'applique dans `NetworkInterfaceClassifier.ApplyBoundaryPolicy(samples)` et `NetworkInterfaceSelector.SelectPrimary(samples)`.
