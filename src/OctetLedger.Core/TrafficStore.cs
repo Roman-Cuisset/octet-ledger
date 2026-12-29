@@ -336,14 +336,11 @@ public sealed partial class TrafficStore : IDisposable
             }
         }
 
-        static void ProbePosixSqliteLock(string databasePath, FileStream guardStream)
+        static void ProbePosixSqliteLock(string databasePath)
         {
-            // POSIX flock (FileShare.None) and SQLite fcntl byte-range locks are independent.
-            // Read the header from the already-open guard stream so Linux flock does not self-conflict.
-            // Probe for active SQLite transactions (read or write) without mutating valid or corrupt files.
-            if (OperatingSystem.IsWindows() || !HasSqliteHeader(guardStream))
-                return;
-
+            // POSIX flock (FileShare.None) and SQLite fcntl byte-range locks are independent on Linux,
+            // while Darwin/macOS SQLite can conflict with a caller-held flock(LOCK_EX) on the same file.
+            // Call this with the guard stream temporarily closed so macOS never self-conflicts.
             try
             {
                 using var probe = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -415,9 +412,11 @@ public sealed partial class TrafficStore : IDisposable
                 }
                 guard = OpenGuard(path);
             }
-            else
+            else if (!OperatingSystem.IsWindows() && HasSqliteHeader(guard))
             {
-                ProbePosixSqliteLock(path, guard);
+                guard.Dispose();
+                ProbePosixSqliteLock(path);
+                guard = OpenGuard(path);
             }
 
             if (HasData(path + "-wal") || HasData(path + "-journal"))
