@@ -1,6 +1,6 @@
 # OctetLedger v0.15.0 Architecture — Native Platform Integration and Full Functional Parity
 
-> **Status**: M1 implemented on branch `feat/v0.15.0-m1` (not yet natively qualified across all six platforms and not released).
+> **Status**: Natively qualified on all six targets on branch `qualification/0.15.0` (commit `ffbc56e`, GitHub Actions run [`52791246890`](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52791246890)). **Not yet tagged or published.**
 
 ## 1. Objectives
 
@@ -79,6 +79,10 @@ Keeping the self-updater inside `OctetLedger.Cli` ensures `OctetLedger.Core` (an
 
 - `octetledger update rollback` verifies `octetledger.rollback`'s binary header, version, and **SQLite schema compatibility** (`<rollback> database check <db>`) before replacing the installed binary. It refuses downgrade cleanly if the database uses a newer incompatible schema without touching the database.
 - `octetledger update recover` reconciles interrupted transactions (e.g., SIGKILL or system reboot mid-update). If the target executable is healthy, temporary artifacts are cleaned up. If missing/corrupt, the backup is restored **only** if compatible with the current SQLite database. Newer databases are always preserved intact.
+
+- **Durability note**: `CopyFileExact` and `WriteTransactionState` flush file contents with `FileStream.Flush(flushToDisk: true)` and call POSIX `fsync(dirfd)` (`open(dir, O_RDONLY)`, arch-neutral `0` across Linux/macOS x64 & ARM64) after atomic `rename()`. Note that atomic `rename()` prevents torn paths on process crash, while real physical power-loss resilience depends on underlying filesystem and storage-controller cache guarantees (not hardware power-cut tested in CI).
+- **Explicit macOS restart**: `StartCore` re-bootstraps the `LaunchAgent` (`bootout` + `bootstrap`) on explicit `start`/`restart` so it starts immediately instead of stalling on `ThrottleInterval=15` (fixed during M2 in `6777127`), while preserving `ThrottleInterval=15` for real crash loops.
+- **Database compatibility probe**: `CheckDatabaseCompatibilityAsync` builds `ProcessStartInfo.ArgumentList` before `Process.Start` (fixed during M2 in `0528b34`) and refuses downgrade against incompatible newer schemas.
 
 ## 6. Unix Installer and Uninstaller Scripts
 

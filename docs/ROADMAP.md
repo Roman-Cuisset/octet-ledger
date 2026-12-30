@@ -47,7 +47,7 @@ It maintains a distinct, focused identity:
 |---|---|---|
 | [v0.13.0](#v0130--cross-platform-foundation) | Cross-platform foundation | Released (December 24, 2026) |
 | [v0.14.0](#v0140--network-engine-reliability-storage-efficiency-and-query-apis) | Network engine reliability, storage efficiency, and query APIs | Released (December 29, 2026) |
-| [v0.15.0](#v0150--native-platform-integration-and-full-functional-parity) | Native platform integration and full functional parity | In development (M1) |
+| [v0.15.0](#v0150--native-platform-integration-and-full-functional-parity) | Native platform integration and full functional parity | Qualified (M2 complete; awaiting M3 release authorization) |
 | [v0.16.0](#v0160--per-application-network-monitoring) | Per-application network monitoring | Planned |
 | [v0.17.0](#v0170--advanced-statistics-and-analytics) | Advanced statistics and analytics | Planned |
 | [v0.18.0](#v0180--performance-and-distribution) | Performance and distribution | Planned |
@@ -227,7 +227,7 @@ Existing data compatibility and Windows stability must be preserved.
 
 ### v0.15.0 — Native Platform Integration and Full Functional Parity
 
-**Status**: In development (M1 on `feat/v0.15.0-m1`; not yet qualified or released).
+**Status**: Qualified natively on branch `qualification/0.15.0` (commit `ffbc56e`, GitHub Actions run [`52791246890`](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52791246890)); **not yet tagged or published**.
 
 **Objective**: Achieve full functional parity across Windows, Linux, and macOS (all six native architectures: `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`), making Linux and macOS first-class platforms while preserving all v0.14.0 features, SQLite schema v7, Windows reliability, and `OctetLedger.Core` compatibility.
 
