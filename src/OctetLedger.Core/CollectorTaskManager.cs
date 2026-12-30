@@ -634,9 +634,10 @@ public static class CollectorTaskManager
                 var uid = GetUnixUserId();
                 if (uid is not null)
                 {
-                    var kickstart = Run("launchctl", "kickstart", "-k", $"gui/{uid}/{LaunchAgentLabel}");
-                    if (kickstart.ExitCode != 0)
-                        EnsureSuccess(Run("launchctl", "bootstrap", $"gui/{uid}", LaunchAgentPath), "start macOS LaunchAgent");
+                    // Re-bootstrapping starts immediately instead of stalling on ThrottleInterval=15
+                    // after an explicit stop/restart (which would trip ExternalProcessTimeoutSeconds).
+                    _ = TryRun("launchctl", "bootout", $"gui/{uid}/{LaunchAgentLabel}");
+                    EnsureSuccess(Run("launchctl", "bootstrap", $"gui/{uid}", LaunchAgentPath), "start macOS LaunchAgent");
                 }
             }
             else
