@@ -346,6 +346,12 @@ internal static class DiagnosticsCommand
                     updaterDetail = $"pending transaction {pendingTx.TransactionId} at phase '{pendingTx.Phase}'; run 'octetledger update recover'";
                     warnings.Add($"Interrupted update transaction detected ({pendingTx.TransactionId}); run 'octetledger update recover'.");
                 }
+                else if (UnixUpdateManager.HasTransactionFile(executable))
+                {
+                    updaterStatus = "corrupt_transaction";
+                    updaterDetail = $"unreadable transaction journal '{UnixUpdateManager.TransactionFileName}'; inspect or run 'octetledger update recover'";
+                    warnings.Add($"Corrupt or unreadable update transaction file detected ({UnixUpdateManager.TransactionFileName}).");
+                }
             }
         }
 

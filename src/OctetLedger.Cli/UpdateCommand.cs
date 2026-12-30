@@ -151,6 +151,8 @@ internal static class UpdateCommand
                 var pending = UnixUpdateManager.ReadPendingTransaction(executable);
                 if (pending is not null)
                     Console.WriteLine($"Pending transaction:    {pending.TransactionId} (phase: {pending.Phase}, target: {pending.TargetVersion})");
+                else if (UnixUpdateManager.HasTransactionFile(executable))
+                    Console.WriteLine($"Pending transaction:    corrupt/unreadable ({UnixUpdateManager.TransactionFileName})");
             }
             else
             {

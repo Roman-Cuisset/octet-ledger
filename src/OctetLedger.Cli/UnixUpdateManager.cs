@@ -2,6 +2,8 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Formats.Tar;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using OctetLedger.Core;
 
@@ -221,6 +223,7 @@ internal static class UnixUpdateManager
 
             File.Move(stagedSibling, resolvedTarget, overwrite: true);
             ApplyExecutablePermissions(resolvedTarget, hooks.SetExecutableMode);
+            TryFsyncDirectory(installDirectory);
             replaced = true;
             tx = tx with { Phase = "replaced" };
             WriteTransactionState(txPath, tx);
@@ -241,6 +244,7 @@ internal static class UnixUpdateManager
             }
 
             TryDeleteFile(txPath);
+            TryFsyncDirectory(installDirectory);
             TryDeleteDirectory(tempRoot);
             return resolvedTarget;
         }
@@ -254,6 +258,7 @@ internal static class UnixUpdateManager
                     {
                         File.Move(backupSibling, resolvedTarget, overwrite: true);
                         ApplyExecutablePermissions(resolvedTarget, hooks.SetExecutableMode);
+                        TryFsyncDirectory(installDirectory);
                     }
                     if (collectorState.Installed)
                         (hooks.RestoreCollector ?? RestoreCollectorDefault)(resolvedTarget, collectorState.Running);
@@ -360,6 +365,7 @@ internal static class UnixUpdateManager
 
             File.Move(stagedRollback, resolvedTarget, overwrite: true);
             ApplyExecutablePermissions(resolvedTarget, hooks.SetExecutableMode);
+            TryFsyncDirectory(installDirectory);
             replaced = true;
 
             if (hooks.VerifyVersionAsync is not null && previousVersion is not null)
@@ -394,6 +400,20 @@ internal static class UnixUpdateManager
             }
             TryDeleteFile(stagedRollback);
             throw;
+        }
+    }
+
+    internal static bool HasTransactionFile(string executablePath)
+    {
+        try
+        {
+            var resolved = ResolveFinalPath(Path.GetFullPath(executablePath)) ?? Path.GetFullPath(executablePath);
+            var directory = Path.GetDirectoryName(resolved);
+            return !string.IsNullOrEmpty(directory) && File.Exists(Path.Combine(directory, TransactionFileName));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
         }
     }
 
@@ -489,8 +509,15 @@ internal static class UnixUpdateManager
                 catch { /* Report warning, do not discard valid installed binary */ }
             }
             TryDeleteFile(tx.StagedPath);
+            var rollbackPath = Path.Combine(installDirectory, RollbackFileName);
+            if (!string.IsNullOrEmpty(tx.BackupPath) &&
+                !string.Equals(Path.GetFullPath(tx.BackupPath), Path.GetFullPath(rollbackPath), StringComparison.Ordinal))
+            {
+                TryDeleteFile(tx.BackupPath);
+            }
             if (!string.IsNullOrEmpty(tx.TempDirectory)) TryDeleteDirectory(tx.TempDirectory);
             TryDeleteFile(txPath);
+            TryFsyncDirectory(installDirectory);
             return new TransactionRecoveryResult(true, true, "Recovered interrupted update: installed executable is healthy; temporary files cleaned up.");
         }
 
@@ -690,8 +717,14 @@ internal static class UnixUpdateManager
 
     private static void CopyFileExact(string source, string destination)
     {
-        File.Copy(source, destination, overwrite: true);
-        var sourceLength = new FileInfo(source).Length;
+        long sourceLength;
+        using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, 81920))
+        using (var output = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.None, 81920))
+        {
+            sourceLength = input.Length;
+            input.CopyTo(output, 81920);
+            output.Flush(flushToDisk: true);
+        }
         var destinationLength = new FileInfo(destination).Length;
         if (sourceLength != destinationLength)
             throw new IOException($"Staged file size mismatch for '{destination}'.");
@@ -724,12 +757,46 @@ internal static class UnixUpdateManager
     private static void WriteTransactionState(string txPath, UpdateTransactionState state)
     {
         var temp = $"{txPath}.{Environment.ProcessId}.tmp";
-        var json = JsonSerializer.Serialize(state, JsonOptions);
-        File.WriteAllText(temp, json);
+        var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(state, JsonOptions));
+        using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, 4096))
+        {
+            stream.Write(bytes);
+            stream.Flush(flushToDisk: true);
+        }
         if (!OperatingSystem.IsWindows())
             File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         File.Move(temp, txPath, overwrite: true);
+        var directory = Path.GetDirectoryName(txPath);
+        if (!string.IsNullOrEmpty(directory))
+            TryFsyncDirectory(directory);
     }
+
+    private static void TryFsyncDirectory(string directory)
+    {
+        if (OperatingSystem.IsWindows() || !Directory.Exists(directory)) return;
+        const int openReadOnly = 0; // O_RDONLY is 0 across Linux (x64/arm64) and macOS (x64/arm64); avoids arch-specific O_DIRECTORY values.
+        var fd = -1;
+        try
+        {
+            fd = PosixOpen(directory, openReadOnly);
+            if (fd >= 0) _ = PosixFsync(fd);
+        }
+        catch (DllNotFoundException) { }
+        catch (EntryPointNotFoundException) { }
+        finally
+        {
+            if (fd >= 0) _ = PosixClose(fd);
+        }
+    }
+
+    [DllImport("libc", EntryPoint = "open", CharSet = CharSet.Ansi, SetLastError = true)]
+    private static extern int PosixOpen(string path, int oflag);
+
+    [DllImport("libc", EntryPoint = "fsync", SetLastError = true)]
+    private static extern int PosixFsync(int fd);
+
+    [DllImport("libc", EntryPoint = "close", SetLastError = true)]
+    private static extern int PosixClose(int fd);
 
     private static FileStream? TryAcquireLock(string lockPath)
     {
