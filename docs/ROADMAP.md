@@ -7,7 +7,7 @@ This document defines the official roadmap for **OctetLedger** from **v0.13.0** 
 It serves as the single reference for planned scope, versioning policy, permanent priorities, architectural constraints, and development organization. Planned features described here are **not yet available** unless explicitly marked as released.
 
 - **Official repository**: <https://github.com/Roman-Cuisset/octet-ledger>
-- **Current stable release**: [v0.14.0](https://github.com/Roman-Cuisset/octet-ledger/releases/tag/v0.14.0) (qualified commit `0c85472`, released December 29, 2026)
+- **Current stable release**: [v0.15.0](https://github.com/Roman-Cuisset/octet-ledger/releases/tag/v0.15.0) (qualified commit `ffbc56e`, released December 30, 2026)
 
 ## 2. Project Vision
 
@@ -47,7 +47,7 @@ It maintains a distinct, focused identity:
 |---|---|---|
 | [v0.13.0](#v0130--cross-platform-foundation) | Cross-platform foundation | Released (December 24, 2026) |
 | [v0.14.0](#v0140--network-engine-reliability-storage-efficiency-and-query-apis) | Network engine reliability, storage efficiency, and query APIs | Released (December 29, 2026) |
-| [v0.15.0](#v0150--native-platform-integration) | Native platform integration | Planned (next release) |
+| [v0.15.0](#v0150--native-platform-integration-and-full-functional-parity) | Native platform integration and full functional parity | Released (December 30, 2026) |
 | [v0.16.0](#v0160--per-application-network-monitoring) | Per-application network monitoring | Planned |
 | [v0.17.0](#v0170--advanced-statistics-and-analytics) | Advanced statistics and analytics | Planned |
 | [v0.18.0](#v0180--performance-and-distribution) | Performance and distribution | Planned |
@@ -225,25 +225,35 @@ No artificial target for size or resource reduction may compromise accuracy, saf
 
 Existing data compatibility and Windows stability must be preserved.
 
-### v0.15.0 — Native platform integration
+### v0.15.0 — Native Platform Integration and Full Functional Parity
 
-**Status**: Planned (next release).
+**Status**: Released on December 30, 2026.  
+**Release**: <https://github.com/Roman-Cuisset/octet-ledger/releases/tag/v0.15.0>  
+**Qualified commit**: `ffbc56e` (GitHub Actions run [`52791246890`](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52791246890))
 
-**Objective**: Make OctetLedger as convenient to install, update, and operate on Linux and macOS as on Windows.
+**Objective**: Achieve full functional parity across Windows, Linux, and macOS (all six native architectures: `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`), making Linux and macOS first-class platforms while preserving all v0.14.0 features, SQLite schema v7, Windows reliability, and `OctetLedger.Core` compatibility.
 
-**Planned features:**
+See [docs/FUNCTIONAL_PARITY.md](FUNCTIONAL_PARITY.md) for the permanent cross-platform functional parity matrix and [docs/architecture-v0.15.0.md](architecture-v0.15.0.md) for the M1 design.
 
-- Integrated, atomic self-updates on Linux and macOS.
-- SHA-256 verification of downloaded updates.
-- Safe rollback to the previous version.
-- Full qualification of user-level `systemd`.
-- Full qualification of user-level `launchd`.
-- Verification of automatic startup after reboot and re-login.
-- Simplified installation and uninstallation.
-- Proper file and directory permission handling.
-- Compliance with OS-specific directory conventions.
-- Improved system diagnostics.
-- Preservation of data and settings across updates.
+**Delivered scope:**
+
+- Exhaustive cross-platform functional parity matrix (`docs/FUNCTIONAL_PARITY.md`) as a permanent project standard.
+- Integrated, atomic, rollback-capable self-updates on Linux and macOS (`.tar.gz`, SHA-256 verification, safe extraction with traversal/symlink/link protection, architecture header validation, disk-space checks, exclusive locking, recoverable transaction state, package-manager ownership protection).
+- Safe rollback with SQLite schema compatibility checks (never silently restores older backups over newer data).
+- Hardened user-level `systemd --user` integration on Linux (escaping, duplicate-exit handling, journald logging, real service state inspection, read-only linger detection, non-systemd guidance).
+- Hardened user-level `launchd` LaunchAgent integration on macOS (throttling, background process type, exit timeout, real service state inspection, Gatekeeper/SIP/xattr compliance).
+- Data-directory-scoped Unix process locks (immune to `TMPDIR` differences between interactive shells and background service sessions).
+- Cross-platform `collector restart` and enhanced `collector status`.
+- User installer and uninstaller scripts (`scripts/install-unix.sh`, `scripts/uninstall-unix.sh`) bundled in Unix release archives.
+- Unified, non-destructive, offline-capable `octetledger doctor [--json]` diagnostics across all platforms.
+- Platform-accurate CLI help text and dashboard gap labels.
+- Native verification script enhancements (`scripts/verify-unix.sh`) prepared for M2 qualification (including reboot and re-login checklist).
+
+**Explicit boundaries:**
+
+- Preserve SQLite schema v7 without speculative schema changes.
+- Do not start v0.16.0+ features (per-application attribution, advanced analytics, new package repositories, or native GUI).
+- Keep per-application ETW monitoring clearly scoped as Windows-only until v0.16.0.
 
 ### v0.16.0 — Per-application network monitoring
 

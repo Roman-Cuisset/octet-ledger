@@ -37,7 +37,7 @@ internal sealed class BoundedCollectorLog
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalizedPath)));
         mutexName = OperatingSystem.IsWindows()
             ? $@"Local\OctetLedgerJournal.{key}"
-            : Path.Combine(Path.GetTempPath(), $"octetledger-journal-{key}.lock");
+            : Path.Combine(Path.GetDirectoryName(this.path) ?? Path.GetTempPath(), $".collector-journal-{key[..12]}.lock");
     }
 
     internal void RecordError(Exception exception, DateTimeOffset timestampUtc)

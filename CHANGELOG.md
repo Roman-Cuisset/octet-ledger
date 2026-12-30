@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.15.0 (2026-12-30) — Native Platform Integration and Full Functional Parity
+
+> **Status**: Released on December 30, 2026. Qualified natively across all six platforms (`win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`) on commit `ffbc56e` (GitHub Actions run `52791246890`): **2,031 passing tests, 0 failures, 8 Windows-only skips on Unix**. See [docs/release-notes/v0.15.0.md](docs/release-notes/v0.15.0.md) for the full list of packages, SHA-256 checksums, and known limitations.
+>
+> **Upgrade note (Linux/macOS)**: `v0.14.0` predates the built-in Unix self-updater. Perform a one-time manual upgrade using `install-unix.sh` from the `v0.15.0` archive; integrated updates become available starting from `v0.15.0`.
+
+### M2 qualification fixes & hardening
+
+- **Unix updater durability**: flush copied binaries and transaction journals with `FileStream.Flush(flushToDisk: true)` and call POSIX `fsync(dirfd)` (using arch-neutral `O_RDONLY = 0` and UTF-8 `byte[]` marshaling for `CA2101`) after atomic renames; surface corrupt transaction journals in `doctor` and `update status`; clean leftover temp backup files during idempotent recovery without touching `octetledger.rollback`.
+- **Unix rollback compatibility fix (`0528b34`)**: populate `ProcessStartInfo.ArgumentList` before calling `Process.Start` in `UnixUpdateManager.CheckDatabaseCompatibilityAsync` so `database check` actually executes against the candidate database.
+- **macOS `launchd` restart fix (`6777127`)**: re-bootstrap the `LaunchAgent` (`bootout` + `bootstrap`) on explicit `collector start`/`restart` to avoid stalling 15+ seconds on `ThrottleInterval=15`, while preserving throttling for real crash loops.
+- **Real native M2 qualification**: verified `v0.14.0 → v0.15.0` migration via `install-unix.sh`, real `0.15.0 → 0.15.99` integrated update/rollback/incompatible-DB-refusal/read-only-dir-refusal, real `systemd --user` & `launchd` `install`/`status`/`dup`/`TMPDIR`-mismatch/`restart`/`stop`/`start`/`kill -9` crash recovery/`uninstall`, and **live macOS >4 GiB `lo0` loopback counter continuity** (`4.08 GiB` RX/TX exact match with `netstat` on both Intel and Apple Silicon).
+
+### Native platform integration & functional parity
+
+- Establish permanent cross-platform parity matrix in [docs/FUNCTIONAL_PARITY.md](docs/FUNCTIONAL_PARITY.md) and update [docs/ROADMAP.md](docs/ROADMAP.md) to *Native Platform Integration and Full Functional Parity*.
+- Add [docs/architecture-v0.15.0.md](docs/architecture-v0.15.0.md).
+- Preserve SQLite schema v7, all `v0.14.0` engine features, Windows behavior, and `OctetLedger.Core` API compatibility.
+
+### Integrated Unix self-updater & rollback (`OctetLedger.Cli`)
+
+- Add `UnixUpdateManager` implementing atomic, rollback-capable self-updates (`octetledger update install`, `rollback`, `recover`) on Linux and macOS:
+  - Approved GitHub HTTPS downloads, SHA-256 verification (with explicit same-origin integrity note), and safe `.tar.gz` extraction via .NET `GZipStream` + `TarReader` (rejecting traversal, symlinks, hardlinks, devices, duplicates, and oversized archives).
+  - ELF64 (Linux) and Mach-O 64-bit (macOS) architecture header validation and pre-staging disk-space checks.
+  - Exclusive update lock (`.octetledger-update.lock`), recoverable JSON transaction journal (`.octetledger-update-state.json`), same-filesystem atomic POSIX rename, automatic rollback on post-replacement failure, and SQLite schema compatibility check before rollback.
+  - External package-manager protection (refuses overwriting Homebrew, Linuxbrew, Snap, Flatpak, Nix, `/usr/bin`, or non-writable directories).
+  - Strict respect for macOS Gatekeeper/SIP (never strips quarantine/xattrs).
+
+### Linux `systemd --user` & macOS `launchd` hardening
+
+- Add `CollectorServiceManagerInfo` and `CollectorTaskManager.GetServiceManagerInfo()` querying real service state (`systemctl --user is-enabled`/`is-active`, `launchctl print gui/<uid>/<label>`), detecting stale executable paths, and reading Linux `loginctl` linger state read-only (never enabled silently).
+- Harden `BuildSystemdUserUnit` (`%` specifier escaping, `SuccessExitStatus=3`, `SyslogIdentifier=octetledger-collector`, atomic write, `restart` on reinstall) and `BuildLaunchAgentPlist` (`ProcessType=Background`, `ThrottleInterval=15`, `ExitTimeOut=20`).
+- Move Unix lock files (`collector.lock`, `collector-control.lock`, settings lock, bounded journal lock) beside their target files/data directory so `TMPDIR` differences between interactive shells and daemons cannot bypass locking.
+- Check Unix startup result explicitly in `CollectorTaskManager.StartCore` and stop the systemd unit cleanly during `StopCore`.
+- Add cross-platform `octetledger collector restart` and enrich `octetledger collector status`.
+
+### Installer scripts, diagnostics & CLI parity
+
+- Add `scripts/install-unix.sh` and `scripts/uninstall-unix.sh` (bundled in Unix `.tar.gz` packages via `scripts/package-unix.sh`) supporting paths with spaces, upgrades with rollback copies, optional `--purge-data`, and package-manager refusal.
+- Upgrade `octetledger doctor [--json]` to be non-destructive, offline, and comprehensive across all platforms (version, OS/arch, provider, service manager, autostart, linger, paths, permissions, config, SQLite schema/integrity, updater state, and platform limitations).
+- Preserve `octetledger --version` with zero network/SQLite/settings dependencies (exit `0`).
+- Harden Unix `DiagnosticsCommand.IsLocalExportPath` for container/tmpfs `DriveType.Unknown` while still rejecting network destinations.
+- Guard headless Linux browser auto-open in `DashboardCommand`, align `interface_identity_changed`/`counter_unavailable` labels in `dashboard.js`, and remove stale Windows-only wording from CLI help topics and `database` usage strings.
+- Extend `scripts/verify-unix.sh` for M2 native qualification.
+
 ## 0.14.0
 
 ### Storage efficiency & SQLite schema v7

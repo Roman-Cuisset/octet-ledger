@@ -66,4 +66,6 @@ public static class AppDataPaths
         if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("Data directory cannot be empty.", nameof(path));
         configuredDataDirectory = Path.GetFullPath(path);
     }
+
+    internal static void ResetDataDirectoryForTest() => configuredDataDirectory = null;
 }

@@ -30,8 +30,16 @@ internal sealed class CollectorProcessLock : IDisposable
     {
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name)));
         var path = Path.Combine(Path.GetTempPath(), $"octetledger-lock-{key}");
+        return TryAcquireFile(path);
+    }
+
+    public static CollectorProcessLock? TryAcquireFile(string path)
+    {
         try
         {
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory))
+                Directory.CreateDirectory(directory);
             var options = OperatingSystem.IsWindows() ? FileOptions.DeleteOnClose : FileOptions.None;
             return new CollectorProcessLock(new FileStream(path, FileMode.OpenOrCreate,
                 FileAccess.ReadWrite, FileShare.None, 1, options));
@@ -48,11 +56,25 @@ internal sealed class CollectorProcessLock : IDisposable
     }
 }
 
+public sealed record CollectorServiceManagerInfo(
+    string Manager,
+    bool Available,
+    bool UnitFilePresent,
+    bool? AutostartEnabled,
+    bool? ServiceActive,
+    string? UnitPath,
+    string? ConfiguredExecutable,
+    bool? LingerEnabled,
+    string? Notes);
+
 public static class CollectorTaskManager
 {
     private static string InstallationId => Convert.ToHexString(SHA256.HashData(
         Encoding.UTF8.GetBytes(Path.GetFullPath(AppDataPaths.DataDirectory).ToUpperInvariant())))[..16];
     private static string CollectorLockName => $@"Local\OctetLedgerCollector.{InstallationId}";
+    private static string CollectorLockPath => Path.Combine(AppDataPaths.DataDirectory, "collector.lock");
+    private static string ControlLockName => $"OctetLedgerControl.{InstallationId}";
+    private static string ControlLockPath => Path.Combine(AppDataPaths.DataDirectory, "collector-control.lock");
     public static string WatchdogTaskName => $"OctetLedger Watchdog {InstallationId}";
     internal static readonly TimeSpan CollectionDelayThreshold = TimeSpan.FromMinutes(OctetLedgerDefaults.DelayedCollectionMinutes);
     private static CollectorProcessLock? collectorLock;
@@ -90,9 +112,9 @@ public static class CollectorTaskManager
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config"),
         "systemd", "user");
     internal const string SystemdUnitName = "octetledger-collector.service";
-    private static string SystemdUnitPath => Path.Combine(SystemdUnitDirectory, SystemdUnitName);
+    public static string SystemdUnitPath => Path.Combine(SystemdUnitDirectory, SystemdUnitName);
     internal const string LaunchAgentLabel = "io.github.romancuisset.octetledger.collector";
-    private static string LaunchAgentPath => Path.Combine(
+    public static string LaunchAgentPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
         "Library", "LaunchAgents", $"{LaunchAgentLabel}.plist");
 
@@ -118,24 +140,239 @@ public static class CollectorTaskManager
         return status;
     }
 
+    public static CollectorServiceManagerInfo GetServiceManagerInfo()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var registered = TaskExists();
+            var launcherExists = File.Exists(LauncherPath);
+            return new CollectorServiceManagerInfo(
+                Manager: "Windows Task Scheduler",
+                Available: true,
+                UnitFilePresent: launcherExists,
+                AutostartEnabled: registered,
+                ServiceActive: registered && launcherExists,
+                UnitPath: WatchdogTaskName,
+                ConfiguredExecutable: Environment.ProcessPath,
+                LingerEnabled: null,
+                Notes: "Per-user scheduled task (LogonTrigger + 1-minute watchdog, LeastPrivilege).");
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            var available = IsSystemdUserAvailable();
+            var unitExists = File.Exists(SystemdUnitPath);
+            var configuredExe = unitExists ? TryReadSystemdExecStart(SystemdUnitPath) : null;
+            bool? enabled = null;
+            bool? active = null;
+            bool? linger = null;
+            string? notes;
+
+            if (available)
+            {
+                var enabledResult = TryRun("systemctl", "--user", "is-enabled", SystemdUnitName);
+                if (enabledResult is not null)
+                    enabled = enabledResult.Value.Output.Trim() is "enabled" or "enabled-runtime" or "static";
+                var activeResult = TryRun("systemctl", "--user", "is-active", SystemdUnitName);
+                if (activeResult is not null)
+                    active = activeResult.Value.ExitCode == 0 && activeResult.Value.Output.Trim() == "active";
+                linger = TryReadLinuxLingerEnabled();
+                notes = linger switch
+                {
+                    true => "systemd --user active; linger is enabled (collector can run without an interactive login session).",
+                    false => "systemd --user active; linger is disabled (collector runs during user sessions). For headless servers, the user may explicitly run 'loginctl enable-linger \"$USER\"'.",
+                    null => "systemd --user active; linger status could not be determined."
+                };
+            }
+            else
+            {
+                notes = "systemd --user is unavailable in this session (e.g., non-systemd distro, container, or minimal shell). Use 'octetledger monitor' or your distro's user service manager.";
+            }
+
+            if (unitExists && !string.IsNullOrWhiteSpace(configuredExe) && !string.IsNullOrWhiteSpace(Environment.ProcessPath) &&
+                !AreSameExecutablePath(configuredExe, Environment.ProcessPath))
+            {
+                notes += " Registered unit points to a different executable path; run 'octetledger collector install' to update it.";
+            }
+
+            return new CollectorServiceManagerInfo(
+                Manager: "systemd --user",
+                Available: available,
+                UnitFilePresent: unitExists,
+                AutostartEnabled: enabled,
+                ServiceActive: active,
+                UnitPath: SystemdUnitPath,
+                ConfiguredExecutable: configuredExe,
+                LingerEnabled: linger,
+                Notes: notes);
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            var available = IsLaunchdUserAvailable();
+            var plistExists = File.Exists(LaunchAgentPath);
+            var configuredExe = plistExists ? TryReadLaunchAgentExecutable(LaunchAgentPath) : null;
+            bool? active = null;
+            if (available && plistExists)
+            {
+                var uid = GetUnixUserId();
+                if (uid is not null)
+                {
+                    var printResult = TryRun("launchctl", "print", $"gui/{uid}/{LaunchAgentLabel}");
+                    active = printResult is { ExitCode: 0 };
+                }
+            }
+            var notes = available
+                ? "launchd user LaunchAgent (gui/<uid>). Runs while logged in; does not run pre-login without a root LaunchDaemon."
+                : "No active macOS launchd user session (gui/<uid>). Run 'octetledger monitor' in the foreground.";
+            if (plistExists && !string.IsNullOrWhiteSpace(configuredExe) && !string.IsNullOrWhiteSpace(Environment.ProcessPath) &&
+                !AreSameExecutablePath(configuredExe, Environment.ProcessPath))
+            {
+                notes += " Registered LaunchAgent points to a different executable path; run 'octetledger collector install' to update it.";
+            }
+
+            return new CollectorServiceManagerInfo(
+                Manager: "launchd (user LaunchAgent)",
+                Available: available,
+                UnitFilePresent: plistExists,
+                AutostartEnabled: plistExists && available,
+                ServiceActive: active,
+                UnitPath: LaunchAgentPath,
+                ConfiguredExecutable: configuredExe,
+                LingerEnabled: null,
+                Notes: notes);
+        }
+
+        return new CollectorServiceManagerInfo("Unavailable", false, false, null, null, null, null, null, "Unsupported operating system.");
+    }
+
     private static CollectorTaskStatus GetUnixStatus()
     {
-        var unitPath = OperatingSystem.IsMacOS() ? LaunchAgentPath : SystemdUnitPath;
-        var unitExists = File.Exists(unitPath);
+        var info = GetServiceManagerInfo();
+        var unitExists = info.UnitFilePresent;
         using var process = TryGetRunningProcess();
         var running = process is not null || IsCollectorLockHeld();
         var consecutiveErrors = ReadConsecutiveErrors();
         var status = DetermineStatus(unitExists, unitExists, running,
             ReadLastSuccess(), DateTimeOffset.UtcNow, consecutiveErrors) with
         {
-            WatchdogInstalled = unitExists,
+            WatchdogInstalled = unitExists && info.Available,
             ConsecutiveErrors = consecutiveErrors
         };
-        if (!unitExists && OperatingSystem.IsLinux() && !IsSystemdUserAvailable())
+        if (unitExists && !string.IsNullOrWhiteSpace(info.ConfiguredExecutable) &&
+            !string.IsNullOrWhiteSpace(Environment.ProcessPath) &&
+            !AreSameExecutablePath(info.ConfiguredExecutable, Environment.ProcessPath))
+        {
+            return status with
+            {
+                Details = status.Details is null
+                    ? $"Registered {info.Manager} service points to '{info.ConfiguredExecutable}'. Run 'octetledger collector install' to update it."
+                    : $"{status.Details} Registered service points to a different executable."
+            };
+        }
+        if (!unitExists && OperatingSystem.IsLinux() && !info.Available)
             return status with { Details = "systemd --user is unavailable in this session. Use 'octetledger monitor' in the foreground or a manual service manager." };
-        if (!unitExists && OperatingSystem.IsMacOS() && !IsLaunchdUserAvailable())
+        if (!unitExists && OperatingSystem.IsMacOS() && !info.Available)
             return status with { Details = "launchd user session is unavailable. Use 'octetledger monitor' in the foreground." };
+        if (unitExists && !info.Available)
+            return status with { Details = $"{info.Manager} is unavailable in this session." };
         return status;
+    }
+
+    private static bool? TryReadLinuxLingerEnabled()
+    {
+        try
+        {
+            var user = Environment.UserName;
+            if (string.IsNullOrWhiteSpace(user)) return null;
+            var result = TryRun("loginctl", "show-user", user, "-p", "Linger", "--value");
+            if (result is null || result.Value.ExitCode != 0) return null;
+            var value = result.Value.Output.Trim();
+            return value.Equals("yes", StringComparison.OrdinalIgnoreCase)
+                ? true
+                : value.Equals("no", StringComparison.OrdinalIgnoreCase)
+                    ? false
+                    : null;
+        }
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or TimeoutException)
+        {
+            return null;
+        }
+    }
+
+    internal static string? TryReadSystemdExecStart(string unitPath)
+    {
+        try
+        {
+            if (!File.Exists(unitPath)) return null;
+            return ParseSystemdExecStart(File.ReadAllText(unitPath));
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
+    internal static string? ParseSystemdExecStart(string unitContent)
+    {
+        foreach (var rawLine in unitContent.Split('\n'))
+        {
+            var line = rawLine.Trim();
+            if (!line.StartsWith("ExecStart=", StringComparison.Ordinal)) continue;
+            var value = line["ExecStart=".Length..].Trim();
+            if (value.Length == 0) return null;
+            if (value[0] == '"')
+            {
+                var builder = new StringBuilder();
+                for (var i = 1; i < value.Length; i++)
+                {
+                    if (value[i] == '\\' && i + 1 < value.Length)
+                    {
+                        builder.Append(value[++i]);
+                    }
+                    else if (value[i] == '"')
+                    {
+                        return builder.ToString().Replace("%%", "%", StringComparison.Ordinal);
+                    }
+                    else
+                    {
+                        builder.Append(value[i]);
+                    }
+                }
+                return null;
+            }
+            var space = value.IndexOf(' ');
+            var token = space >= 0 ? value[..space] : value;
+            return token.Replace("%%", "%", StringComparison.Ordinal);
+        }
+        return null;
+    }
+
+    internal static string? TryReadLaunchAgentExecutable(string plistPath)
+    {
+        try
+        {
+            if (!File.Exists(plistPath)) return null;
+            return ParseLaunchAgentExecutable(File.ReadAllText(plistPath));
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
+    internal static string? ParseLaunchAgentExecutable(string plistContent)
+    {
+        try
+        {
+            var doc = System.Xml.Linq.XDocument.Parse(plistContent);
+            var dict = doc.Root?.Element("dict");
+            if (dict is null) return null;
+            var elements = dict.Elements().ToList();
+            for (var i = 0; i < elements.Count - 1; i++)
+            {
+                if (elements[i].Name == "key" && elements[i].Value == "ProgramArguments" && elements[i + 1].Name == "array")
+                    return elements[i + 1].Elements("string").FirstOrDefault()?.Value;
+            }
+            return null;
+        }
+        catch (System.Xml.XmlException) { return null; }
     }
 
     private static bool IsSystemdUserAvailable()
@@ -197,7 +434,9 @@ public static class CollectorTaskManager
             Type=simple
             ExecStart={escapedExec} monitor --quiet --background
             Restart=on-failure
-            RestartSec=15{envLine}
+            RestartSec=15
+            SuccessExitStatus=3
+            SyslogIdentifier=octetledger-collector{envLine}
 
             [Install]
             WantedBy=default.target
@@ -222,6 +461,8 @@ public static class CollectorTaskManager
                 <string>--quiet</string>
                 <string>--background</string>
               </array>
+              <key>ProcessType</key>
+              <string>Background</string>
               <key>RunAtLoad</key>
               <true/>
               <key>KeepAlive</key>
@@ -229,6 +470,10 @@ public static class CollectorTaskManager
                 <key>SuccessfulExit</key>
                 <false/>
               </dict>
+              <key>ThrottleInterval</key>
+              <integer>15</integer>
+              <key>ExitTimeOut</key>
+              <integer>20</integer>
               <key>StandardErrorPath</key>
               <string>{log}</string>
             </dict>
@@ -236,8 +481,14 @@ public static class CollectorTaskManager
             """;
     }
 
-    private static string QuoteSystemdArgument(string value) =>
-        value.Contains(' ') || value.Contains('\t') ? $"\"{value.Replace("\\", "\\\\").Replace("\"", "\\\"")}\"" : value;
+    internal static string QuoteSystemdArgument(string value)
+    {
+        var specifierEscaped = value.Replace("%", "%%", StringComparison.Ordinal);
+        var needsQuoting = specifierEscaped.Any(ch => char.IsWhiteSpace(ch) || ch is '"' or '\'' or '\\' or '$');
+        if (!needsQuoting)
+            return specifierEscaped;
+        return $"\"{specifierEscaped.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)}\"";
+    }
 
     private static void InstallUnix(string executablePath)
     {
@@ -247,9 +498,14 @@ public static class CollectorTaskManager
             if (!IsSystemdUserAvailable())
                 throw new InvalidOperationException("systemd --user is not available in this session. Automatic background registration requires an active systemd user session; run 'octetledger monitor' in the foreground instead.");
             Directory.CreateDirectory(SystemdUnitDirectory);
-            File.WriteAllText(SystemdUnitPath, BuildSystemdUserUnit(executablePath, AppDataPaths.DataDirectory), new UTF8Encoding(false));
+            var hadUnit = File.Exists(SystemdUnitPath);
+            var unitTemp = $"{SystemdUnitPath}.{Environment.ProcessId}.tmp";
+            File.WriteAllText(unitTemp, BuildSystemdUserUnit(executablePath, AppDataPaths.DataDirectory), new UTF8Encoding(false));
+            File.Move(unitTemp, SystemdUnitPath, overwrite: true);
             EnsureSuccess(Run("systemctl", "--user", "daemon-reload"), "reload systemd user units");
             EnsureSuccess(Run("systemctl", "--user", "enable", "--now", SystemdUnitName), "enable OctetLedger collector unit");
+            if (hadUnit)
+                EnsureSuccess(Run("systemctl", "--user", "restart", SystemdUnitName), "restart OctetLedger collector unit");
             return;
         }
 
@@ -259,7 +515,9 @@ public static class CollectorTaskManager
                 throw new InvalidOperationException("No active macOS launchd user session (gui/<uid>) was found. Run 'octetledger monitor' in the foreground instead.");
             var uid = GetUnixUserId() ?? throw new InvalidOperationException("Unable to determine current macOS user ID for LaunchAgent registration.");
             Directory.CreateDirectory(Path.GetDirectoryName(LaunchAgentPath)!);
-            File.WriteAllText(LaunchAgentPath, BuildLaunchAgentPlist(executablePath, Path.Combine(AppDataPaths.DataDirectory, "launchd.err.log")), new UTF8Encoding(false));
+            var plistTemp = $"{LaunchAgentPath}.{Environment.ProcessId}.tmp";
+            File.WriteAllText(plistTemp, BuildLaunchAgentPlist(executablePath, Path.Combine(AppDataPaths.DataDirectory, "launchd.err.log")), new UTF8Encoding(false));
+            File.Move(plistTemp, LaunchAgentPath, overwrite: true);
             _ = Run("launchctl", "bootout", $"gui/{uid}/{LaunchAgentLabel}");
             EnsureSuccess(Run("launchctl", "bootstrap", $"gui/{uid}", LaunchAgentPath), "register macOS LaunchAgent");
             return;
@@ -350,6 +608,13 @@ public static class CollectorTaskManager
         return StartCore(reinstall, fromWatchdog: false);
     }
 
+    public static CollectorStartupState Restart()
+    {
+        using var control = AcquireControlLock();
+        StopCore();
+        return StartCore(reinstall: false, fromWatchdog: false);
+    }
+
     private static CollectorStartupState StartCore(bool reinstall, bool fromWatchdog)
     {
         var executable = Environment.ProcessPath;
@@ -368,10 +633,21 @@ public static class CollectorTaskManager
             {
                 var uid = GetUnixUserId();
                 if (uid is not null)
-                    _ = Run("launchctl", "kickstart", "-k", $"gui/{uid}/{LaunchAgentLabel}");
+                {
+                    // Re-bootstrapping starts immediately instead of stalling on ThrottleInterval=15
+                    // after an explicit stop/restart (which would trip ExternalProcessTimeoutSeconds).
+                    _ = TryRun("launchctl", "bootout", $"gui/{uid}/{LaunchAgentLabel}");
+                    EnsureSuccess(Run("launchctl", "bootstrap", $"gui/{uid}", LaunchAgentPath), "start macOS LaunchAgent");
+                }
+            }
+            else
+            {
+                throw new InvalidOperationException(OperatingSystem.IsLinux()
+                    ? "systemd --user is unavailable in this session. Run 'octetledger monitor' in the foreground instead."
+                    : "No active macOS launchd user session (gui/<uid>) was found. Run 'octetledger monitor' in the foreground instead.");
             }
 
-            return WaitForStartup(() =>
+            var unixStartup = WaitForStartup(() =>
             {
                 using var proc = TryGetRunningProcess();
                 var running = proc is not null || IsCollectorLockHeld();
@@ -379,6 +655,8 @@ public static class CollectorTaskManager
                 return (running, proc is not null && success is not null &&
                     success >= proc.StartTime.ToUniversalTime() && DateTimeOffset.UtcNow - success <= CollectionDelayThreshold);
             });
+            if (unixStartup is CollectorStartupState.Ready or CollectorStartupState.Pending) return unixStartup;
+            throw new InvalidOperationException(DescribeStartupFailure(LogPath, executable));
         }
 
         if (reinstall || !File.Exists(LauncherPath) || File.Exists(LegacyLauncherPath) ||
@@ -432,9 +710,19 @@ public static class CollectorTaskManager
 
     public static void EnsureRunning()
     {
-        using var control = CollectorProcessLock.TryAcquire($"OctetLedgerControl.{InstallationId}");
+        using var control = TryAcquireControlLock();
         if (control is not null && !StopRequested) StartCore(reinstall: false, fromWatchdog: true);
     }
+
+    private static CollectorProcessLock? TryAcquireControlLock() =>
+        OperatingSystem.IsWindows()
+            ? CollectorProcessLock.TryAcquire(ControlLockName)
+            : CollectorProcessLock.TryAcquireFile(ControlLockPath);
+
+    private static CollectorProcessLock? TryAcquireCollectorLock() =>
+        OperatingSystem.IsWindows()
+            ? CollectorProcessLock.TryAcquire(CollectorLockName)
+            : CollectorProcessLock.TryAcquireFile(CollectorLockPath);
 
     public static void MigratePortableRegistration()
     {
@@ -453,11 +741,10 @@ public static class CollectorTaskManager
 
     private static CollectorProcessLock AcquireControlLock()
     {
-        var name = $"OctetLedgerControl.{InstallationId}";
         var timer = Stopwatch.StartNew();
         do
         {
-            if (CollectorProcessLock.TryAcquire(name) is { } control) return control;
+            if (TryAcquireControlLock() is { } control) return control;
             Thread.Sleep(100);
         } while (timer.Elapsed < TimeSpan.FromSeconds(18));
         throw new TimeoutException("Another collector operation is still in progress.");
@@ -474,6 +761,8 @@ public static class CollectorTaskManager
         Directory.CreateDirectory(AppDataPaths.DataDirectory);
         if (!StopRequested) Journal.Record("stop_requested", DateTimeOffset.UtcNow);
         File.WriteAllText(StopPath, DateTimeOffset.UtcNow.ToString("O"));
+        if (OperatingSystem.IsLinux() && File.Exists(SystemdUnitPath) && IsSystemdUserAvailable())
+            _ = TryRun("systemctl", "--user", "stop", SystemdUnitName);
         using var process = TryGetRunningProcess();
         if (process is null)
         {
@@ -517,7 +806,7 @@ public static class CollectorTaskManager
 
     public static bool TryClaimBackgroundProcess()
     {
-        collectorLock = CollectorProcessLock.TryAcquire(CollectorLockName);
+        collectorLock = TryAcquireCollectorLock();
         if (collectorLock is null) return false;
         try
         {
@@ -651,7 +940,9 @@ public static class CollectorTaskManager
 
     private static bool IsCollectorLockHeld()
     {
-        using var processLock = CollectorProcessLock.TryAcquire(CollectorLockName);
+        if (!OperatingSystem.IsWindows() && !File.Exists(CollectorLockPath))
+            return false;
+        using var processLock = TryAcquireCollectorLock();
         return processLock is null;
     }
 
@@ -825,6 +1116,15 @@ public static class CollectorTaskManager
         }
         Task.WaitAll(outputTask, errorTask);
         return (process.ExitCode, outputTask.Result + errorTask.Result);
+    }
+
+    private static (int ExitCode, string Output)? TryRun(string fileName, params string[] arguments)
+    {
+        try { return Run(fileName, arguments); }
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or TimeoutException)
+        {
+            return null;
+        }
     }
 
     private static void EnsureSuccess((int ExitCode, string Output) result, string action)

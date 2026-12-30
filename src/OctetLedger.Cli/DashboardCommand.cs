@@ -36,7 +36,13 @@ internal static class DashboardCommand
                 else if (OperatingSystem.IsMacOS())
                     Process.Start(new ProcessStartInfo("open", url) { UseShellExecute = false })?.Dispose();
                 else if (OperatingSystem.IsLinux())
-                    Process.Start(new ProcessStartInfo("xdg-open", url) { UseShellExecute = false })?.Dispose();
+                {
+                    if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DISPLAY")) ||
+                        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")))
+                        Process.Start(new ProcessStartInfo("xdg-open", url) { UseShellExecute = false })?.Dispose();
+                    else
+                        Console.Error.WriteLine($"No graphical display detected. Open {url} manually or pass --no-open.");
+                }
             }
             catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
             {

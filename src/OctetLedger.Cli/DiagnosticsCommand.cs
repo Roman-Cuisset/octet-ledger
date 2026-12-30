@@ -54,7 +54,10 @@ internal static class DiagnosticsCommand
             return false;
         var root = Path.GetPathRoot(Path.GetFullPath(path))!;
         var driveType = new DriveInfo(root).DriveType;
-        return driveType is DriveType.Fixed or DriveType.Removable or DriveType.Ram;
+        if (driveType is DriveType.Fixed or DriveType.Removable or DriveType.Ram)
+            return true;
+        // On Linux containers/tmpfs/overlayfs, DriveInfo may report Unknown; still reject Network/NoRootDirectory.
+        return !OperatingSystem.IsWindows() && driveType == DriveType.Unknown;
     }
 
 
@@ -178,118 +181,461 @@ internal static class DiagnosticsCommand
         var collector = AppDataPaths.IsPortable
             ? new CollectorTaskStatus(false, "Portable/manual collection")
             : CollectorTaskManager.GetStatus();
+        var serviceManager = AppDataPaths.IsPortable ? null : CollectorTaskManager.GetServiceManagerInfo();
+        var platformName = GetPlatformName();
         Console.WriteLine($"OctetLedger {version}");
+        Console.WriteLine($"Platform:      {platformName} ({RuntimeInformation.OSDescription})");
+        Console.WriteLine($"Architecture:  {RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()} (OS: {RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant()})");
+        Console.WriteLine($"Runtime ID:    {UpdateChecker.ResolveRuntimeIdentifier() ?? "unsupported"}");
         Console.WriteLine($"Executable:    {Environment.ProcessPath ?? "unknown"}");
-        Console.WriteLine($"Architecture:  {RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()}");
         Console.WriteLine($"Data directory:{AppDataPaths.DataDirectory}");
         Console.WriteLine($"Database:      {AppDataPaths.DatabasePath}");
+        Console.WriteLine($"Schema:        v{TrafficStore.CurrentSchemaVersion}");
         Console.WriteLine($"Collector:     {collector.State}");
+        if (serviceManager is not null)
+            Console.WriteLine($"Service mgr:   {serviceManager.Manager} ({(serviceManager.Available ? "available" : "unavailable")})");
         Console.WriteLine($"Updates:       {(settings.CheckForUpdates ? "enabled" : "disabled")}");
         Console.WriteLine($"Latest known:  {settings.LatestKnownVersion ?? "unknown"}");
         return 0;
     }
 
-    public static int RunDoctor(Version version, string[] arguments)
+    public static int RunDoctor(Version version, string[] arguments) =>
+        RunDoctor(version, arguments, Console.Out, Console.Error);
+
+    internal static int RunDoctor(Version version, string[] arguments, TextWriter output, TextWriter error)
     {
-        if (arguments.Length != 0)
-        {
-            Console.Error.WriteLine("Usage: octetledger doctor");
+        if (!CommandLineArguments.ValidateOptions(arguments, ["--json"], [], error))
             return 2;
-        }
+        var asJson = CommandLineArguments.HasFlag(arguments, "--json");
 
         var failures = 0;
-        Console.WriteLine($"OctetLedger doctor ({version})");
-        Check("Executable", Environment.ProcessPath is { Length: > 0 } executable && File.Exists(executable), Environment.ProcessPath ?? "unavailable", ref failures);
+        var warnings = new List<string>();
+        var platformName = GetPlatformName();
+        var osArch = RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant();
+        var processArch = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
+        var runtimeId = UpdateChecker.ResolveRuntimeIdentifier();
+        var provider = NetworkInterfaceReader.CreatePlatformProvider();
+
+        var executable = Environment.ProcessPath;
+        var executableOk = executable is { Length: > 0 } && File.Exists(executable);
+        if (!executableOk) failures++;
 
         var expectedExecutableName = OperatingSystem.IsWindows() ? "octetledger.exe" : "octetledger";
         var pathMatches = FindExecutablesOnPath(expectedExecutableName);
-        Check("PATH", pathMatches.Count > 0, pathMatches.Count == 0 ? $"{expectedExecutableName} not found" : string.Join("; ", pathMatches), ref failures);
+        if (pathMatches.Count == 0) failures++;
         if (pathMatches.Count > 1)
+            warnings.Add($"Duplicate PATH entries: {pathMatches.Count} OctetLedger executables found");
+
+        var dataDirExists = Directory.Exists(AppDataPaths.DataDirectory);
+        var dataDirWritable = CheckDirectoryOrAncestorWritable(AppDataPaths.DataDirectory, out var dataDirDetail);
+        if (!dataDirWritable) failures++;
+
+        var settingsState = "default_not_created";
+        OctetLedgerSettings? settings = null;
+        string? settingsError = null;
+        if (File.Exists(AppDataPaths.SettingsPath))
         {
-            Console.WriteLine($"WARN  Duplicate PATH entries: {pathMatches.Count} OctetLedger executables found");
+            try
+            {
+                settings = OctetLedgerSettings.Load();
+                settingsState = "valid";
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                settingsState = "invalid";
+                settingsError = exception.Message;
+                failures++;
+            }
+        }
+        else
+        {
+            settings = new OctetLedgerSettings();
         }
 
-        try
-        {
-            Directory.CreateDirectory(AppDataPaths.DataDirectory);
-            var probe = Path.Combine(AppDataPaths.DataDirectory, $".write-test-{Guid.NewGuid():N}");
-            File.WriteAllText(probe, "ok");
-            File.Delete(probe);
-            Check("Data directory", true, AppDataPaths.DataDirectory, ref failures);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            Check("Data directory", false, exception.Message, ref failures);
-        }
-
+        var dbExists = File.Exists(AppDataPaths.DatabasePath);
         var databaseHealthy = false;
-        if (File.Exists(AppDataPaths.DatabasePath))
+        long? dbBytes = null;
+        long? walBytes = null;
+        int? dbSchemaVersion = null;
+        string dbState;
+        string dbDetail;
+        if (dbExists)
         {
+            dbBytes = new FileInfo(AppDataPaths.DatabasePath).Length;
+            var walPath = AppDataPaths.DatabasePath + "-wal";
+            walBytes = File.Exists(walPath) ? new FileInfo(walPath).Length : 0;
             var integrity = TrafficStore.CheckIntegrity(AppDataPaths.DatabasePath);
             databaseHealthy = integrity.IsHealthy;
-            Check("Database", integrity.IsHealthy, integrity.IsHealthy ? "integrity OK" : string.Join("; ", integrity.Messages), ref failures);
+            dbSchemaVersion = TryReadSqliteUserVersion(AppDataPaths.DatabasePath);
+            if (integrity.IsHealthy)
+            {
+                dbState = "healthy";
+                dbDetail = $"integrity OK (schema v{dbSchemaVersion?.ToString(CultureInfo.InvariantCulture) ?? "?"}, {ByteFormatter.Format(dbBytes.Value)})";
+            }
+            else
+            {
+                dbState = "failed";
+                dbDetail = string.Join("; ", integrity.Messages);
+                failures++;
+            }
         }
         else
         {
-            Console.WriteLine("WARN  Database: not created yet");
+            dbState = "not_created";
+            dbDetail = "not created yet";
+            warnings.Add("Database: not created yet");
         }
 
-        var activeInterfaces = NetworkInterfaceReader.ReadDistinct().Where(snapshot => snapshot.Status == "Up").ToArray();
-        var physicalCount = activeInterfaces.Count(snapshot => NetworkInterfaceSelector.IsLikelyPhysical(snapshot.Name, snapshot.Description, snapshot.Type));
-        Check("Network", activeInterfaces.Length > 0, $"{activeInterfaces.Length.ToString(CultureInfo.InvariantCulture)} active interface(s), {physicalCount} physical", ref failures);
-        var platformName = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsLinux() ? "Linux" : OperatingSystem.IsMacOS() ? "macOS" : "system";
-        foreach (var iface in activeInterfaces.Where(snapshot => NetworkInterfaceSelector.IsLikelyPhysical(snapshot.Name, snapshot.Description, snapshot.Type)))
-            Console.WriteLine($"      {iface.Name} ({iface.Type}): {ByteFormatter.Format(iface.BytesReceived)} recv, {ByteFormatter.Format(iface.BytesSent)} sent [{platformName} counter]");
+        var allInterfaces = NetworkInterfaceReader.ReadDistinct();
+        var activeInterfaces = allInterfaces.Where(snapshot => snapshot.Status == "Up").ToArray();
+        var physicalInterfaces = activeInterfaces.Where(snapshot => NetworkInterfaceSelector.IsLikelyPhysical(snapshot.Name, snapshot.Description, snapshot.Type)).ToArray();
+        if (activeInterfaces.Length == 0) failures++;
 
-        if (AppDataPaths.IsPortable)
-            Check("Collection mode", true, "portable; use explicit collect or foreground monitor commands", ref failures);
+        var portable = AppDataPaths.IsPortable;
+        CollectorTaskStatus collector;
+        CollectorServiceManagerInfo? serviceManager = null;
+        var collectorOk = false;
+        if (portable)
+        {
+            collector = new CollectorTaskStatus(false, "Portable/manual collection", "portable; use explicit collect or foreground monitor commands");
+            collectorOk = true;
+        }
         else
         {
-            var collector = CollectorTaskManager.GetStatus();
-            var collecting = collector.Installed && collector.State is "Running" or "Starting, first collection pending";
-            Check("Collector", collecting, collector.Details is null ? collector.State : $"{collector.State}: {collector.Details}", ref failures);
+            collector = CollectorTaskManager.GetStatus();
+            serviceManager = CollectorTaskManager.GetServiceManagerInfo();
+            collectorOk = collector.Installed && collector.State is "Running" or "Starting, first collection pending";
+            if (!collectorOk) failures++;
             if (collector.State == "Starting, first collection pending")
-                Console.WriteLine("WARN  First collection is still pending; check again in about one minute.");
+                warnings.Add("First collection is still pending; check again in about one minute.");
+            if (serviceManager.LingerEnabled == false)
+                warnings.Add("systemd linger is disabled (collector runs only during active user sessions).");
         }
 
+        var updaterStatus = "available";
+        var updaterDetail = "GitHub Releases HTTPS + SHA-256 verification";
+        var rollbackAvailable = false;
+        UpdateTransactionState? pendingTx = null;
+        if (!string.IsNullOrWhiteSpace(executable))
+        {
+            var installDir = Path.GetDirectoryName(executable);
+            var rollbackName = OperatingSystem.IsWindows() ? "octetledger.rollback.exe" : UnixUpdateManager.RollbackFileName;
+            rollbackAvailable = installDir is not null && File.Exists(Path.Combine(installDir, rollbackName));
+            if (!OperatingSystem.IsWindows())
+            {
+                var installInfo = UnixUpdateManager.DetectManagedInstallation(executable);
+                pendingTx = UnixUpdateManager.ReadPendingTransaction(executable);
+                if (installInfo.IsManaged)
+                {
+                    updaterStatus = "managed_externally";
+                    updaterDetail = $"managed by {installInfo.ManagerHint}; self-update disabled to avoid overwriting package manager files";
+                }
+                else if (!installInfo.IsWritable)
+                {
+                    updaterStatus = "read_only_install_dir";
+                    updaterDetail = "install directory is not writable by current user";
+                }
+                else
+                {
+                    updaterStatus = "available";
+                    updaterDetail = "atomic same-filesystem replacement with rollback";
+                }
+                if (pendingTx is not null)
+                {
+                    updaterStatus = "interrupted_transaction";
+                    updaterDetail = $"pending transaction {pendingTx.TransactionId} at phase '{pendingTx.Phase}'; run 'octetledger update recover'";
+                    warnings.Add($"Interrupted update transaction detected ({pendingTx.TransactionId}); run 'octetledger update recover'.");
+                }
+                else if (UnixUpdateManager.HasTransactionFile(executable))
+                {
+                    updaterStatus = "corrupt_transaction";
+                    updaterDetail = $"unreadable transaction journal '{UnixUpdateManager.TransactionFileName}'; inspect or run 'octetledger update recover'";
+                    warnings.Add($"Corrupt or unreadable update transaction file detected ({UnixUpdateManager.TransactionFileName}).");
+                }
+            }
+        }
+
+        var limitations = BuildPlatformLimitations(serviceManager);
+
+        DateTimeOffset? lastCollectionUtc = null;
+        int? trackedInterfaces = null;
+        long? storedMinutes = null;
+        TrafficReportRow[]? storedSummary = null;
         if (databaseHealthy)
         {
             using var store = new TrafficStore();
             var storeStatus = store.GetStatus();
-            Console.WriteLine($"INFO  Last collection: {storeStatus.LastCollectionUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) ?? "never"}");
-            Console.WriteLine($"INFO  Tracked interfaces: {storeStatus.TrackedInterfaces}, stored minutes: {storeStatus.StoredMinutes}");
-            var stored = store.ReadTotalReportRows(DateTimeOffset.UtcNow);
-            const long significantThreshold = 1_048_576; // 1 MiB
-            var significant = stored.Where(row => row.TotalBytes >= significantThreshold ||
-                NetworkInterfaceSelector.IsLikelyPhysical(row.InterfaceName, row.InterfaceDescription, row.InterfaceType)).ToArray();
-            var hidden = stored.Count - significant.Length;
-            foreach (var row in significant)
-                Console.WriteLine($"      {row.InterfaceName}: {ByteFormatter.Format(row.BytesReceived)} recv, {ByteFormatter.Format(row.BytesSent)} sent [OctetLedger history]");
-            if (hidden > 0)
-                Console.WriteLine($"      ({hidden} nonphysical interface(s) with < 1 MiB total hidden)");
-            if (stored.Count > 0 && activeInterfaces.Length > 0)
-                Console.WriteLine($"INFO  {platformName} counters and OctetLedger history cover different time windows.");
+            lastCollectionUtc = storeStatus.LastCollectionUtc;
+            trackedInterfaces = storeStatus.TrackedInterfaces;
+            storedMinutes = storeStatus.StoredMinutes;
+            storedSummary = store.ReadTotalReportRows(DateTimeOffset.UtcNow).ToArray();
         }
 
-        var settings = OctetLedgerSettings.Load();
-        if (settings.PreferredInterfaceId is not null)
+        var defaultInterfaceLabel = settings?.PreferredInterfaceId is not null
+            ? activeInterfaces.FirstOrDefault(snapshot =>
+                string.Equals(snapshot.Id, settings.PreferredInterfaceId, StringComparison.OrdinalIgnoreCase))?.Name ?? settings.PreferredInterfaceId
+            : "automatic";
+
+        if (asJson)
         {
-            var preferredName = activeInterfaces.FirstOrDefault(snapshot =>
-                string.Equals(snapshot.Id, settings.PreferredInterfaceId, StringComparison.OrdinalIgnoreCase))?.Name ?? settings.PreferredInterfaceId;
-            Console.WriteLine($"INFO  Default interface: {preferredName} (saved by user)");
+            var payload = new
+            {
+                formatVersion = 2,
+                version = version.ToString(),
+                platform = platformName,
+                osDescription = RuntimeInformation.OSDescription,
+                osArchitecture = osArch,
+                processArchitecture = processArch,
+                runtimeIdentifier = runtimeId,
+                networkProvider = provider.SourceName,
+                network = new
+                {
+                    healthy = activeInterfaces.Length > 0,
+                    activeInterfaces = activeInterfaces.Length,
+                    physicalInterfaces = physicalInterfaces.Length,
+                    defaultInterface = defaultInterfaceLabel
+                },
+                executable = new
+                {
+                    healthy = executableOk,
+                    path = executable,
+                    pathMatches = pathMatches.ToArray()
+                },
+                paths = new
+                {
+                    dataDirectory = AppDataPaths.DataDirectory,
+                    dataDirectoryExists = dataDirExists,
+                    dataDirectoryWritable = dataDirWritable,
+                    databasePath = AppDataPaths.DatabasePath,
+                    settingsPath = AppDataPaths.SettingsPath,
+                    collectorLogPath = CollectorTaskManager.LogPath,
+                    serviceUnitPath = serviceManager?.UnitPath
+                },
+                configuration = new
+                {
+                    state = settingsState,
+                    error = settingsError,
+                    preferredInterfaceId = settings?.PreferredInterfaceId,
+                    retentionRawDays = settings?.RetentionRawDays,
+                    automaticBackups = settings?.AutomaticBackups,
+                    checkForUpdates = settings?.CheckForUpdates
+                },
+                collection = new
+                {
+                    mode = portable ? "portable" : "per_user",
+                    healthy = collectorOk,
+                    installed = collector.Installed,
+                    state = collector.State,
+                    details = collector.Details,
+                    consecutiveErrors = collector.ConsecutiveErrors,
+                    watchdogInstalled = collector.WatchdogInstalled
+                },
+                serviceManager = serviceManager is null ? null : new
+                {
+                    manager = serviceManager.Manager,
+                    available = serviceManager.Available,
+                    unitFilePresent = serviceManager.UnitFilePresent,
+                    autostartEnabled = serviceManager.AutostartEnabled,
+                    serviceActive = serviceManager.ServiceActive,
+                    unitPath = serviceManager.UnitPath,
+                    configuredExecutable = serviceManager.ConfiguredExecutable,
+                    lingerEnabled = serviceManager.LingerEnabled,
+                    notes = serviceManager.Notes
+                },
+                storage = new
+                {
+                    state = dbState,
+                    supportedSchemaVersion = TrafficStore.CurrentSchemaVersion,
+                    actualSchemaVersion = dbSchemaVersion,
+                    databaseBytes = dbBytes,
+                    walBytes,
+                    lastCollectionUtc,
+                    trackedInterfaces,
+                    storedMinutes
+                },
+                updates = new
+                {
+                    status = updaterStatus,
+                    details = updaterDetail,
+                    rollbackAvailable,
+                    pendingTransaction = pendingTx?.TransactionId
+                },
+                limitations,
+                warnings,
+                failureCount = failures,
+                healthy = failures == 0,
+                networkTransferPerformed = false,
+                destructive = false
+            };
+            output.WriteLine(JsonSerializer.Serialize(payload, DiagnosticJsonOptions));
+            return failures == 0 ? 0 : 1;
         }
-        else
-            Console.WriteLine("INFO  Default interface: automatic selection");
 
-        Console.WriteLine(failures == 0 ? "Result: healthy" : $"Result: {failures} problem(s) found");
+        output.WriteLine($"OctetLedger doctor ({version}) — {platformName} ({processArch})");
+        output.WriteLine($"INFO  Runtime ID: {runtimeId ?? "unsupported"}, network provider: {provider.SourceName}");
+        WriteCheck(output, "Executable", executableOk, executable ?? "unavailable");
+        WriteCheck(output, "PATH", pathMatches.Count > 0, pathMatches.Count == 0 ? $"{expectedExecutableName} not found" : string.Join("; ", pathMatches));
+        if (pathMatches.Count > 1)
+            output.WriteLine($"WARN  Duplicate PATH entries: {pathMatches.Count} OctetLedger executables found");
+
+        WriteCheck(output, "Data directory", dataDirWritable, dataDirDetail);
+        if (settingsState == "invalid")
+            WriteCheck(output, "Settings", false, $"{AppDataPaths.SettingsPath}: {settingsError}");
+        else
+            output.WriteLine($"INFO  Settings: {AppDataPaths.SettingsPath} ({settingsState}; retention={settings?.RetentionRawDays ?? 90}d, auto-backup={((settings?.AutomaticBackups ?? false) ? "on" : "off")}, update-check={((settings?.CheckForUpdates ?? true) ? "on" : "off")})");
+
+        if (dbExists)
+            WriteCheck(output, "Database", databaseHealthy, dbDetail);
+        else
+            output.WriteLine($"WARN  Database: not created yet (supported schema v{TrafficStore.CurrentSchemaVersion})");
+
+        WriteCheck(output, "Network", activeInterfaces.Length > 0, $"{activeInterfaces.Length.ToString(CultureInfo.InvariantCulture)} active interface(s), {physicalInterfaces.Length} physical");
+        foreach (var iface in physicalInterfaces)
+            output.WriteLine($"      {iface.Name} ({iface.Type}): {ByteFormatter.Format(iface.BytesReceived)} recv, {ByteFormatter.Format(iface.BytesSent)} sent [{platformName} counter]");
+
+        if (portable)
+            WriteCheck(output, "Collection mode", true, "portable; use explicit collect or foreground monitor commands");
+        else
+        {
+            WriteCheck(output, "Collector", collectorOk, collector.Details is null ? collector.State : $"{collector.State}: {collector.Details}");
+            if (collector.State == "Starting, first collection pending")
+                output.WriteLine("WARN  First collection is still pending; check again in about one minute.");
+            if (serviceManager is not null)
+            {
+                var auto = serviceManager.AutostartEnabled switch { true => "enabled", false => "disabled", null => "unknown" };
+                output.WriteLine($"INFO  Service manager: {serviceManager.Manager} ({(serviceManager.Available ? "available" : "unavailable")}, autostart: {auto})");
+                if (serviceManager.UnitPath is not null)
+                    output.WriteLine($"INFO  Service unit: {serviceManager.UnitPath}");
+                if (serviceManager.LingerEnabled is { } linger)
+                    output.WriteLine($"INFO  systemd linger: {(linger ? "enabled" : "disabled (runs during user sessions; explicit opt-in only)")}");
+            }
+        }
+
+        output.WriteLine($"INFO  Updates: {updaterStatus} ({updaterDetail}; rollback: {(rollbackAvailable ? "available" : "none")})");
+        output.WriteLine($"INFO  Collector log: {CollectorTaskManager.LogPath}");
+
+        if (databaseHealthy && storedSummary is not null)
+        {
+            output.WriteLine($"INFO  Last collection: {lastCollectionUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) ?? "never"}");
+            output.WriteLine($"INFO  Tracked interfaces: {trackedInterfaces}, stored minutes: {storedMinutes}");
+            const long significantThreshold = 1_048_576; // 1 MiB
+            var significant = storedSummary.Where(row => row.TotalBytes >= significantThreshold ||
+                NetworkInterfaceSelector.IsLikelyPhysical(row.InterfaceName, row.InterfaceDescription, row.InterfaceType)).ToArray();
+            var hidden = storedSummary.Length - significant.Length;
+            foreach (var row in significant)
+                output.WriteLine($"      {row.InterfaceName}: {ByteFormatter.Format(row.BytesReceived)} recv, {ByteFormatter.Format(row.BytesSent)} sent [OctetLedger history]");
+            if (hidden > 0)
+                output.WriteLine($"      ({hidden} nonphysical interface(s) with < 1 MiB total hidden)");
+            if (storedSummary.Length > 0 && activeInterfaces.Length > 0)
+                output.WriteLine($"INFO  {platformName} counters and OctetLedger history cover different time windows.");
+        }
+
+        output.WriteLine($"INFO  Default interface: {defaultInterfaceLabel}{(settings?.PreferredInterfaceId is not null ? " (saved by user)" : " selection")}");
+        if (limitations.Length > 0)
+        {
+            output.WriteLine("INFO  Platform limitations:");
+            foreach (var limitation in limitations)
+                output.WriteLine($"      - {limitation}");
+        }
+
+        output.WriteLine(failures == 0 ? "Result: healthy" : $"Result: {failures} problem(s) found");
         if (failures > 0)
         {
-            Console.WriteLine();
-            Console.WriteLine("Tips: 'octetledger status' shows stored vs live interface data.");
-            Console.WriteLine("      'octetledger daily --all' shows all stored interfaces.");
-            Console.WriteLine("      'octetledger daily --interface <name>' filters one adapter.");
+            output.WriteLine();
+            output.WriteLine("Tips: 'octetledger status' shows stored vs live interface data.");
+            output.WriteLine("      'octetledger daily --all' shows all stored interfaces.");
+            output.WriteLine("      'octetledger daily --interface <name>' filters one adapter.");
         }
         return failures == 0 ? 0 : 1;
+    }
+
+    private static string GetPlatformName() =>
+        OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsLinux() ? "Linux" : OperatingSystem.IsMacOS() ? "macOS" : "system";
+
+    private static string[] BuildPlatformLimitations(CollectorServiceManagerInfo? serviceManager)
+    {
+        var items = new List<string>();
+        if (OperatingSystem.IsLinux())
+        {
+            if (serviceManager is { Available: false })
+                items.Add("systemd --user is unavailable in this session; background collection requires a manual service manager or 'octetledger monitor'.");
+            items.Add("Per-application traffic capture ('apps monitor') is Windows ETW-only until v0.16.0.");
+            items.Add("Release SHA-256 verification checks archive integrity from the same GitHub Release origin, not independent publisher signing.");
+        }
+        else if (OperatingSystem.IsMacOS())
+        {
+            items.Add("macOS IFMIB_IFDATA counters may be quantized to 1 KiB steps; live >4 GiB rollover verification remains pending hardware observation.");
+            items.Add("User LaunchAgent runs inside gui/<uid> login sessions (no pre-login root LaunchDaemon).");
+            items.Add("Binaries are unsigned; Gatekeeper/SIP/xattrs are never disabled automatically.");
+            items.Add("Per-application traffic capture ('apps monitor') is Windows ETW-only until v0.16.0.");
+            items.Add("Release SHA-256 verification checks archive integrity from the same GitHub Release origin, not independent publisher signing.");
+        }
+        else if (OperatingSystem.IsWindows())
+        {
+            items.Add("Release binaries are currently unsigned (SmartScreen may warn on first run).");
+        }
+        return items.ToArray();
+    }
+
+    private static bool CheckDirectoryOrAncestorWritable(string path, out string detail)
+    {
+        var candidate = Path.GetFullPath(path);
+        var targetExists = Directory.Exists(candidate);
+        while (!targetExists && !string.IsNullOrEmpty(candidate))
+        {
+            var parent = Path.GetDirectoryName(candidate);
+            if (string.IsNullOrEmpty(parent) || string.Equals(parent, candidate, StringComparison.Ordinal))
+                break;
+            candidate = parent;
+            targetExists = Directory.Exists(candidate);
+        }
+
+        if (!targetExists)
+        {
+            detail = $"directory and ancestor do not exist: {path}";
+            return false;
+        }
+
+        try
+        {
+            var probe = Path.Combine(candidate, $".write-test-{Guid.NewGuid():N}");
+            File.WriteAllText(probe, "ok");
+            File.Delete(probe);
+            detail = Directory.Exists(path) ? path : $"{path} (not created yet; parent '{candidate}' is writable)";
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            detail = exception.Message;
+            return false;
+        }
+    }
+
+    private static int? TryReadSqliteUserVersion(string databasePath)
+    {
+        try
+        {
+            using var connection = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+            {
+                DataSource = databasePath,
+                Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly,
+                Pooling = false
+            }.ToString());
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA user_version;";
+            var result = command.ExecuteScalar();
+            return result is long value ? (int)value : null;
+        }
+        catch (Exception exception) when (exception is Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static void WriteCheck(TextWriter output, string name, bool success, string details)
+    {
+        output.WriteLine($"{(success ? "OK  " : "FAIL")}  {name}: {details}");
     }
 
     internal static IReadOnlyList<string> FindExecutablesOnPath(string fileName)
@@ -305,11 +651,5 @@ internal static class DiagnosticsCommand
             catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException) { }
         }
         return results;
-    }
-
-    private static void Check(string name, bool success, string details, ref int failures)
-    {
-        Console.WriteLine($"{(success ? "OK  " : "FAIL")}  {name}: {details}");
-        if (!success) failures++;
     }
 }

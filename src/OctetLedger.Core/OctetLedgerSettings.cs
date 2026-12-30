@@ -63,7 +63,10 @@ public sealed record OctetLedgerSettings(
             }
         }
 
-        using var fileLock = AcquireUnixFileLock(Path.Combine(Path.GetTempPath(), $"octetledger-settings-{lockId}.lock"), TimeSpan.FromSeconds(10));
+        var lockDirectory = Path.GetDirectoryName(path) ?? Path.GetTempPath();
+        Directory.CreateDirectory(lockDirectory);
+        var lockPath = Path.Combine(lockDirectory, $".{Path.GetFileName(path)}.lock");
+        using var fileLock = AcquireUnixFileLock(lockPath, TimeSpan.FromSeconds(10));
         var updated = update(Load(settingsPath));
         updated.Save(settingsPath);
         return updated;
