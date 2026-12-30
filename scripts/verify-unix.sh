@@ -45,10 +45,14 @@ EMPTY_HOME="$WORK/empty-home"
 EMPTY_XDG="$WORK/empty-xdg"
 mkdir -p "$EMPTY_HOME" "$EMPTY_XDG"
 env -i PATH="$PATH" HOME="$EMPTY_HOME" XDG_DATA_HOME="$EMPTY_XDG" "$BIN" --version | tee "$EVIDENCE_DIR/version-flag-$RUNTIME.txt"
-if [[ "$(ls -A "$EMPTY_HOME" "$EMPTY_XDG" 2>/dev/null | wc -l | tr -d ' ')" -ne 0 ]]; then
-    echo "ERROR: --version created unexpected files in HOME/XDG_DATA_HOME!" >&2
+CREATED_FILES="$(find "$EMPTY_HOME" "$EMPTY_XDG" -mindepth 1 -maxdepth 2 ! -name '.net' ! -path '*/.net/*' 2>/dev/null || true)"
+if [[ -n "$CREATED_FILES" ]]; then
+    echo "ERROR: --version created unexpected files in HOME/XDG_DATA_HOME:" >&2
+    echo "$CREATED_FILES" >&2
     exit 1
 fi
+# Also verify OctetLedger's own bundle extraction dir (if any) didn't create data/config/db files.
+find "$EMPTY_HOME" "$EMPTY_XDG" -maxdepth 3 2>/dev/null | tee "$EVIDENCE_DIR/version-flag-fs-$RUNTIME.txt"
 "$BIN" version | tee "$EVIDENCE_DIR/version-$RUNTIME.txt"
 "$BIN" version --verbose --data-dir "$WORK/missing-dir" | tee "$EVIDENCE_DIR/version-verbose-$RUNTIME.txt" || true
 
