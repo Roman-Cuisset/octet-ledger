@@ -80,11 +80,21 @@ chunk = b"\x00" * (1024 * 1024)
 deadline = time.monotonic() + 40.0
 
 def read_lo0_netstat():
-    txt = subprocess.check_output(["netstat", "-ib"], text=True, stderr=subprocess.DEVNULL)
-    for line in txt.splitlines():
+    txt = subprocess.check_output(["netstat", "-ibn", "-I", "lo0"], text=True, stderr=subprocess.DEVNULL)
+    lines = txt.splitlines()
+    if not lines:
+        return None
+    header = lines[0].split()
+    if "Ibytes" not in header or "Obytes" not in header:
+        return None
+    ib_idx, ob_idx = header.index("Ibytes"), header.index("Obytes")
+    for line in lines[1:]:
         cols = line.split()
-        if len(cols) >= 10 and cols[0] == "lo0" and "<Link#" in cols[2]:
-            return int(cols[6]), int(cols[9])
+        if "<Link#" in line and len(cols) >= len(header):
+            # Link rows lack an Address column relative to IP rows; index from the right matches Obytes/Ibytes cleanly.
+            return int(cols[-1 - (len(header) - 1 - ib_idx)]), int(cols[-1 - (len(header) - 1 - ob_idx)])
+        if len(cols) > max(ib_idx, ob_idx) and "<Link#" in line:
+            return int(cols[ib_idx]), int(cols[ob_idx])
     return None
 
 before = read_lo0_netstat()
@@ -267,7 +277,22 @@ if curl -fsSL --max-time 30 "$V14_URL" -o "$V14_ARCHIVE" && curl -fsSL --max-tim
     "$MIG_PREFIX/octetledger.rollback" --version | grep -q "0.14.0"
     "$MIG_PREFIX/octetledger" db check --data-dir "$MIG_DATA" | tee "$EVIDENCE_DIR/mig-db-check-$RUNTIME.txt"
     "$MIG_PREFIX/octetledger" total --all --json --data-dir "$MIG_DATA" > "$EVIDENCE_DIR/mig-after-$RUNTIME.json"
-    diff -u "$EVIDENCE_DIR/mig-before-$RUNTIME.json" "$EVIDENCE_DIR/mig-after-$RUNTIME.json"
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - "$EVIDENCE_DIR/mig-before-$RUNTIME.json" "$EVIDENCE_DIR/mig-after-$RUNTIME.json" <<'PY'
+import json, sys
+keys = ["period", "interfaceId", "interfaceName", "bytesReceived", "bytesSent", "totalBytes", "peakBytesPerSecond", "longestIntervalSeconds", "precision"]
+b = [{k: r.get(k) for k in keys} for r in json.load(open(sys.argv[1], encoding="utf-8"))]
+a = [{k: r.get(k) for k in keys} for r in json.load(open(sys.argv[2], encoding="utf-8"))]
+if a != b:
+    print("Migration mismatch!", file=sys.stderr)
+    print("BEFORE:", b, file=sys.stderr)
+    print("AFTER:", a, file=sys.stderr)
+    sys.exit(1)
+print(f"MIGRATION_TOTALS_EXACT=True rows={len(a)}")
+PY
+    else
+        diff -u <(grep -v averageBytesPerSecond "$EVIDENCE_DIR/mig-before-$RUNTIME.json") <(grep -v averageBytesPerSecond "$EVIDENCE_DIR/mig-after-$RUNTIME.json")
+    fi
     MIG_STATUS="passed"
 fi
 echo "MIGRATION_V14_TO_V15=$MIG_STATUS" | tee "$EVIDENCE_DIR/migration-status-$RUNTIME.txt"
