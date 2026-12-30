@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main, audit/0.11.0, validation/0.11.1-collector, qualification/0.13.0, qualification/0.14.0]
+    branches: [main, audit/0.11.0, validation/0.11.1-collector, qualification/0.13.0, qualification/0.14.0, qualification/0.15.0]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -335,6 +335,28 @@ jobs:
           -p:DebugType=None
           --output artifacts/${{ matrix.runtime }}
 
+      - name: Publish test-only 0.15.99 binary and run real native updater end-to-end test
+        env:
+          DOTNET_CLI_UI_LANGUAGE: en-US
+        run: |
+          dotnet publish src/OctetLedger.Cli/OctetLedger.Cli.csproj \
+            --configuration Release \
+            --runtime ${{ matrix.runtime }} \
+            --self-contained true \
+            -p:Version=0.15.99 \
+            -p:PublishSingleFile=true \
+            -p:IncludeNativeLibrariesForSelfExtract=true \
+            -p:DebugType=None \
+            --output /tmp/ol-next-${{ matrix.runtime }}
+          OCTETLEDGER_TEST_CURRENT_BIN="$PWD/artifacts/${{ matrix.runtime }}/octetledger" \
+          OCTETLEDGER_TEST_NEXT_BIN="/tmp/ol-next-${{ matrix.runtime }}/octetledger" \
+          dotnet test tests/OctetLedger.Tests/OctetLedger.Tests.csproj \
+            --configuration Release --no-build \
+            --filter "FullyQualifiedName~NativeUnixUpdaterEndToEndWithRealPublishedBinaries|FullyQualifiedName~CollectorLockIsScopedToDataDirectoryIgnoringTmpDirChanges" \
+            --results-directory artifacts/validation \
+            --logger "trx;LogFileName=updater-native-${{ matrix.runtime }}.trx"
+          rm -rf /tmp/ol-next-${{ matrix.runtime }}
+
       - name: Package Linux tar.gz and checksum
         run: |
           VERSION="$(sed -n 's/.*<Version>\(.*\)<\/Version>.*/\1/p' src/OctetLedger.Cli/OctetLedger.Cli.csproj | head -n 1)"
@@ -420,6 +442,28 @@ jobs:
           -p:IncludeNativeLibrariesForSelfExtract=true
           -p:DebugType=None
           --output artifacts/${{ matrix.runtime }}
+
+      - name: Publish test-only 0.15.99 binary and run real native updater end-to-end test
+        env:
+          DOTNET_CLI_UI_LANGUAGE: en-US
+        run: |
+          dotnet publish src/OctetLedger.Cli/OctetLedger.Cli.csproj \
+            --configuration Release \
+            --runtime ${{ matrix.runtime }} \
+            --self-contained true \
+            -p:Version=0.15.99 \
+            -p:PublishSingleFile=true \
+            -p:IncludeNativeLibrariesForSelfExtract=true \
+            -p:DebugType=None \
+            --output /tmp/ol-next-${{ matrix.runtime }}
+          OCTETLEDGER_TEST_CURRENT_BIN="$PWD/artifacts/${{ matrix.runtime }}/octetledger" \
+          OCTETLEDGER_TEST_NEXT_BIN="/tmp/ol-next-${{ matrix.runtime }}/octetledger" \
+          dotnet test tests/OctetLedger.Tests/OctetLedger.Tests.csproj \
+            --configuration Release --no-build \
+            --filter "FullyQualifiedName~NativeUnixUpdaterEndToEndWithRealPublishedBinaries|FullyQualifiedName~CollectorLockIsScopedToDataDirectoryIgnoringTmpDirChanges" \
+            --results-directory artifacts/validation \
+            --logger "trx;LogFileName=updater-native-${{ matrix.runtime }}.trx"
+          rm -rf /tmp/ol-next-${{ matrix.runtime }}
 
       - name: Package macOS tar.gz and checksum
         run: |
