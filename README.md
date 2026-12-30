@@ -92,7 +92,7 @@ Self-contained single-file archives (including .NET 10.0.16) are published for `
 - **Linux**: `systemd --user` unit (`~/.config/systemd/user/octetledger-collector.service`) via `octetledger collector install`, data under `$XDG_DATA_HOME/OctetLedger` (default `~/.local/share/OctetLedger`).
 - **macOS**: `launchd` user LaunchAgent (`~/Library/LaunchAgents/io.github.romancuisset.octetledger.collector.plist`) via `octetledger collector install`, data under `~/Library/Application Support/OctetLedger`.
 - **Installer & uninstaller**: bundled `install-unix.sh` and `uninstall-unix.sh` scripts support per-user installs, paths with spaces, upgrades with rollback copies, and optional `--purge-data`.
-- **Updates**: `octetledger update check|status|install|rollback|recover` works on Windows, Linux, and macOS (with SHA-256 verification, safe extraction, atomic replacement, and package-manager ownership protection).
+- **Updates**: `octetledger update check|status|install|rollback|recover` works on Windows, Linux, and macOS (with SHA-256 verification, safe extraction, atomic replacement, and package-manager ownership protection). Linux and macOS users on `v0.14.0` must perform a one-time manual upgrade using `install-unix.sh` from the `v0.15.0` archive; integrated updates become available starting from `v0.15.0`.
 
 See [docs/unix-install.md](docs/unix-install.md) for complete verification, installation, upgrade, and uninstall steps, and [docs/FUNCTIONAL_PARITY.md](docs/FUNCTIONAL_PARITY.md) for the permanent cross-platform parity matrix.
 

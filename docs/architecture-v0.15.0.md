@@ -1,6 +1,6 @@
 # OctetLedger v0.15.0 Architecture — Native Platform Integration and Full Functional Parity
 
-> **Status**: Natively qualified on all six targets on branch `qualification/0.15.0` (commit `ffbc56e`, GitHub Actions run [`52791246890`](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52791246890)). **Not yet tagged or published.**
+> **Status**: Released as **v0.15.0** on December 30, 2026. Natively qualified on all six targets (commit `ffbc56e`, GitHub Actions run [`52791246890`](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52791246890)).
 
 ## 1. Objectives
 

@@ -12,8 +12,8 @@ This document is the permanent reference for **OctetLedger** functional parity a
 
 ### Qualification Baseline
 
-- **Qualified commit**: `ffbc56e` on branch `qualification/0.15.0` (not yet tagged or released).
-- **GitHub Actions run**: [`52791246890`](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52791246890) — **6 / 6 native platforms green**.
+- **Release**: [v0.15.0](https://github.com/Roman-Cuisset/octet-ledger/releases/tag/v0.15.0) (released December 30, 2026).
+- **Qualified commit**: `ffbc56e` (GitHub Actions run [`52791246890`](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52791246890) — **6 / 6 native platforms green**).
 - **Tests**: **2,031 passing tests, 0 failures, 8 Windows-only skips on Unix** (`CollectorIdentityMatchesALiveProcessThroughAPortableAlias` and `StartupDiagnosticPreservesTheDownloadMarkOnTheAliasTarget` × 4 Unix targets; 27 Chromium browser tests omitted on `linux-arm64` due to no preinstalled browser).
 
 ### Status Legend

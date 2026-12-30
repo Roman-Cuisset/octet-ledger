@@ -73,6 +73,8 @@ octetledger doctor --json
 
 ## 5. Integrated self-updates and rollback
 
+> **Upgrading from `v0.14.0`**: `v0.14.0` predates the built-in Unix self-updater. Linux and macOS users on `v0.14.0` must perform a **one-time manual upgrade** using `install-unix.sh` from the `v0.15.0` archive (section 2 above). Your SQLite v7 history, backups, and settings are preserved automatically. Starting from `v0.15.0`, integrated updates are available natively.
+
 For user-installed copies (not managed by Homebrew or a system package manager), OctetLedger supports atomic, rollback-capable in-place updates:
 
 ```bash

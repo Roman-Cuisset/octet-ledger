@@ -7,7 +7,7 @@ This document defines the official roadmap for **OctetLedger** from **v0.13.0** 
 It serves as the single reference for planned scope, versioning policy, permanent priorities, architectural constraints, and development organization. Planned features described here are **not yet available** unless explicitly marked as released.
 
 - **Official repository**: <https://github.com/Roman-Cuisset/octet-ledger>
-- **Current stable release**: [v0.14.0](https://github.com/Roman-Cuisset/octet-ledger/releases/tag/v0.14.0) (qualified commit `0c85472`, released December 29, 2026)
+- **Current stable release**: [v0.15.0](https://github.com/Roman-Cuisset/octet-ledger/releases/tag/v0.15.0) (qualified commit `ffbc56e`, released December 30, 2026)
 
 ## 2. Project Vision
 
@@ -47,7 +47,7 @@ It maintains a distinct, focused identity:
 |---|---|---|
 | [v0.13.0](#v0130--cross-platform-foundation) | Cross-platform foundation | Released (December 24, 2026) |
 | [v0.14.0](#v0140--network-engine-reliability-storage-efficiency-and-query-apis) | Network engine reliability, storage efficiency, and query APIs | Released (December 29, 2026) |
-| [v0.15.0](#v0150--native-platform-integration-and-full-functional-parity) | Native platform integration and full functional parity | Qualified (M2 complete; awaiting M3 release authorization) |
+| [v0.15.0](#v0150--native-platform-integration-and-full-functional-parity) | Native platform integration and full functional parity | Released (December 30, 2026) |
 | [v0.16.0](#v0160--per-application-network-monitoring) | Per-application network monitoring | Planned |
 | [v0.17.0](#v0170--advanced-statistics-and-analytics) | Advanced statistics and analytics | Planned |
 | [v0.18.0](#v0180--performance-and-distribution) | Performance and distribution | Planned |
@@ -227,13 +227,15 @@ Existing data compatibility and Windows stability must be preserved.
 
 ### v0.15.0 — Native Platform Integration and Full Functional Parity
 
-**Status**: Qualified natively on branch `qualification/0.15.0` (commit `ffbc56e`, GitHub Actions run [`52791246890`](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52791246890)); **not yet tagged or published**.
+**Status**: Released on December 30, 2026.  
+**Release**: <https://github.com/Roman-Cuisset/octet-ledger/releases/tag/v0.15.0>  
+**Qualified commit**: `ffbc56e` (GitHub Actions run [`52791246890`](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52791246890))
 
 **Objective**: Achieve full functional parity across Windows, Linux, and macOS (all six native architectures: `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`), making Linux and macOS first-class platforms while preserving all v0.14.0 features, SQLite schema v7, Windows reliability, and `OctetLedger.Core` compatibility.
 
 See [docs/FUNCTIONAL_PARITY.md](FUNCTIONAL_PARITY.md) for the permanent cross-platform functional parity matrix and [docs/architecture-v0.15.0.md](architecture-v0.15.0.md) for the M1 design.
 
-**Planned scope:**
+**Delivered scope:**
 
 - Exhaustive cross-platform functional parity matrix (`docs/FUNCTIONAL_PARITY.md`) as a permanent project standard.
 - Integrated, atomic, rollback-capable self-updates on Linux and macOS (`.tar.gz`, SHA-256 verification, safe extraction with traversal/symlink/link protection, architecture header validation, disk-space checks, exclusive locking, recoverable transaction state, package-manager ownership protection).

@@ -1,8 +1,10 @@
 # Changelog
 
-## 0.15.0 (Unreleased — M2 qualified, awaiting M3 authorization)
+## 0.15.0 (2026-12-30) — Native Platform Integration and Full Functional Parity
 
-> **Status**: Qualified natively across all six platforms (`win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`) on commit `ffbc56e` (GitHub Actions run `52791246890`): **2,031 passing tests, 0 failures, 8 Windows-only skips on Unix**. Not yet tagged or released.
+> **Status**: Released on December 30, 2026. Qualified natively across all six platforms (`win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`) on commit `ffbc56e` (GitHub Actions run `52791246890`): **2,031 passing tests, 0 failures, 8 Windows-only skips on Unix**. See [docs/release-notes/v0.15.0.md](docs/release-notes/v0.15.0.md) for the full list of packages, SHA-256 checksums, and known limitations.
+>
+> **Upgrade note (Linux/macOS)**: `v0.14.0` predates the built-in Unix self-updater. Perform a one-time manual upgrade using `install-unix.sh` from the `v0.15.0` archive; integrated updates become available starting from `v0.15.0`.
 
 ### M2 qualification fixes & hardening
 
