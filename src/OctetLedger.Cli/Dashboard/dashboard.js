@@ -3,7 +3,8 @@ const F=n=>{if(n<=0||isNaN(n))return'0 B';const u=['B','KiB','MiB','GiB','TiB'];
 const T=n=>n?new Date(n).toLocaleString():'—';
 const P=p=>({'raw_intervals':'Counter intervals','daily_archives':'Daily archives','mixed':'Mixed'}[p]??'Unknown');
 const R=r=>({'unknown_collection_gap':'Unknown cause','interface_not_observed':'Not observed','interface_not_up':'Interface down',
-  'counter_reset':'Counter reset','clock_not_advanced':'Clock stalled','no_active_interfaces':'No active interface',
+  'counter_reset':'Counter reset','interface_identity_changed':'Identity changed','counter_unavailable':'Counter unavailable',
+  'clock_not_advanced':'Clock stalled','no_active_interfaces':'No active interface',
   'unknown_coverage':'Unknown coverage'}[r]??r.replaceAll('_',' '));
 
 function addRow(id,txts,nums){const tr=document.createElement('tr');txts.forEach((t,i)=>{

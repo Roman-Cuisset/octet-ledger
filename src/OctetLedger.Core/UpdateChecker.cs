@@ -60,7 +60,7 @@ public sealed class UpdateChecker(HttpClient httpClient)
         return $"OctetLedger-{version}-{runtimeIdentifier}{extension}";
     }
 
-    internal static string? ResolveRuntimeIdentifier() =>
+    public static string? ResolveRuntimeIdentifier() =>
         ResolveRuntimeIdentifier(
             OperatingSystem.IsWindows(),
             OperatingSystem.IsLinux(),

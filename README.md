@@ -91,9 +91,10 @@ Self-contained single-file archives (including .NET 10.0.16) are published for `
 
 - **Linux**: `systemd --user` unit (`~/.config/systemd/user/octetledger-collector.service`) via `octetledger collector install`, data under `$XDG_DATA_HOME/OctetLedger` (default `~/.local/share/OctetLedger`).
 - **macOS**: `launchd` user LaunchAgent (`~/Library/LaunchAgents/io.github.romancuisset.octetledger.collector.plist`) via `octetledger collector install`, data under `~/Library/Application Support/OctetLedger`.
-- **Manual updates**: `octetledger update check` is supported on all platforms; automatic in-place `update install` and `rollback` are currently Windows-only and refused cleanly on Unix.
+- **Installer & uninstaller**: bundled `install-unix.sh` and `uninstall-unix.sh` scripts support per-user installs, paths with spaces, upgrades with rollback copies, and optional `--purge-data`.
+- **Updates**: `octetledger update check|status|install|rollback|recover` works on Windows, Linux, and macOS (with SHA-256 verification, safe extraction, atomic replacement, and package-manager ownership protection).
 
-See [docs/unix-install.md](docs/unix-install.md) for complete verification, installation, upgrade, and uninstall steps.
+See [docs/unix-install.md](docs/unix-install.md) for complete verification, installation, upgrade, and uninstall steps, and [docs/FUNCTIONAL_PARITY.md](docs/FUNCTIONAL_PARITY.md) for the permanent cross-platform parity matrix.
 
 ### Shared Engine (`OctetLedger.Core`)
 
@@ -152,6 +153,7 @@ octetledger collector status
 octetledger collector install
 octetledger collector stop
 octetledger collector start
+octetledger collector restart
 octetledger collector uninstall
 
 octetledger database check
@@ -170,11 +172,12 @@ octetledger apps top --days 30
 octetledger apps monitor --seconds 60   # Administrator terminal required
 
 octetledger version --verbose
-octetledger doctor                       # Full diagnostics with interface coverage
-octetledger status                       # Windows vs OctetLedger data, collector health
+octetledger doctor [--json]              # Full non-destructive diagnostics
+octetledger status                       # Live OS vs OctetLedger data, collector health
 octetledger update check
 octetledger update install
 octetledger update rollback
+octetledger update recover
 octetledger update status
 octetledger update disable
 octetledger daily --data-dir .\portable-data
@@ -413,8 +416,10 @@ See the full [Privacy Policy](PRIVACY.md).
 ## Roadmap
 
 See the official [OctetLedger Roadmap (v0.13.0 to v1.0.0)](docs/ROADMAP.md) for the current
-release baseline (v0.14.0), planned milestones (next: v0.15.0 native platform integration),
-versioning policy, permanent priorities, and architectural constraints.
+stable release baseline (v0.14.0), active milestone (v0.15.0 native platform integration and full
+functional parity — M1 in development), versioning policy, permanent priorities, and architectural
+constraints. See [docs/FUNCTIONAL_PARITY.md](docs/FUNCTIONAL_PARITY.md) for the cross-platform
+feature matrix.
 
 ## License
 

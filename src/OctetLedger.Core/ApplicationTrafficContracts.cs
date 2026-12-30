@@ -81,7 +81,7 @@ public sealed class UnsupportedApplicationTrafficProvider : IApplicationTrafficP
             AppTrafficPrecision.Unavailable,
             requiredPrivileges,
             platformMechanism,
-            limitations ?? "Per-application traffic attribution is not implemented on this platform in OctetLedger v0.13.0.");
+            limitations ?? "Per-application traffic attribution is not implemented on this platform in this version.");
     }
 
     public AppTrafficAvailability GetAvailability() => availability;
@@ -93,7 +93,7 @@ public sealed class UnsupportedApplicationTrafficProvider : IApplicationTrafficP
             return new UnsupportedApplicationTrafficProvider(
                 "linux-ebpf-or-netfilter-pending",
                 "CAP_BPF/CAP_NET_ADMIN or root for eBPF/sock_ops attribution",
-                "Linux per-application traffic attribution is planned after v0.13.0. Global rtnetlink interface counters remain available without elevated privileges.");
+                "Linux per-application traffic attribution is planned for v0.16.0. Global rtnetlink interface counters remain available without elevated privileges.");
         }
 
         if (OperatingSystem.IsMacOS())
@@ -101,12 +101,12 @@ public sealed class UnsupportedApplicationTrafficProvider : IApplicationTrafficP
             return new UnsupportedApplicationTrafficProvider(
                 "macos-network-extension-or-nettop-pending",
                 "Network Extension entitlement or elevated packet/socket inspection",
-                "macOS per-application traffic attribution requires platform entitlements or privileged tooling and is not implemented in v0.13.0.");
+                "macOS per-application traffic attribution requires platform entitlements or privileged tooling and is planned for v0.16.0.");
         }
 
         return new UnsupportedApplicationTrafficProvider(
             "windows-etw-external",
             "Administrator or Performance Log Users group for kernel ETW",
-            "Core does not implement Windows per-application ETW collection in v0.13.0; use the CLI 'apps' command or the host application's ETW collector.");
+            "Core does not implement Windows per-application ETW collection in this version; use the CLI 'apps' command or the host application's ETW collector.");
     }
 }

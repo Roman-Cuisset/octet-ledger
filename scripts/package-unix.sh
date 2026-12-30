@@ -26,6 +26,14 @@ mkdir -p "$PACKAGE_DIR" "$OUT_DIR"
 
 cp "$BINARY" "$PACKAGE_DIR/octetledger"
 chmod 0755 "$PACKAGE_DIR/octetledger"
+if [[ -f "$REPO_ROOT/scripts/install-unix.sh" ]]; then
+    cp "$REPO_ROOT/scripts/install-unix.sh" "$PACKAGE_DIR/install-unix.sh"
+    chmod 0755 "$PACKAGE_DIR/install-unix.sh"
+fi
+if [[ -f "$REPO_ROOT/scripts/uninstall-unix.sh" ]]; then
+    cp "$REPO_ROOT/scripts/uninstall-unix.sh" "$PACKAGE_DIR/uninstall-unix.sh"
+    chmod 0755 "$PACKAGE_DIR/uninstall-unix.sh"
+fi
 cp "$REPO_ROOT/README.md" "$PACKAGE_DIR/"
 cp "$REPO_ROOT/LICENSE" "$PACKAGE_DIR/"
 if [[ -f "$REPO_ROOT/docs/unix-install.md" ]]; then

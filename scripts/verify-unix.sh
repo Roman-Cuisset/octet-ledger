@@ -95,14 +95,35 @@ sleep 1
 "$BIN" diagnostics preview --data-dir "$DATA_DIR" > "$EVIDENCE_DIR/diagnostics-$RUNTIME.json"
 "$BIN" history --data-dir "$DATA_DIR" > "$EVIDENCE_DIR/history-$RUNTIME.txt"
 
-echo "=== EXPLICIT GUARD CHECKS (apps monitor & update install) ==="
+echo "=== EXPLICIT GUARD CHECK (apps monitor Windows ETW-only) ==="
 if "$BIN" apps monitor --data-dir "$DATA_DIR" >/dev/null 2>"$EVIDENCE_DIR/apps-guard-$RUNTIME.txt"; then
     echo "ERROR: apps monitor should fail explicitly on Unix" >&2
     exit 1
 fi
-if "$BIN" update install --data-dir "$DATA_DIR" >/dev/null 2>"$EVIDENCE_DIR/update-guard-$RUNTIME.txt"; then
-    echo "ERROR: update install should fail explicitly on Unix" >&2
-    exit 1
+
+echo "=== UNIFIED DIAGNOSTICS (doctor & update status) ==="
+"$BIN" doctor --json --data-dir "$DATA_DIR" > "$EVIDENCE_DIR/doctor-$RUNTIME.json" || true
+"$BIN" doctor --data-dir "$DATA_DIR" > "$EVIDENCE_DIR/doctor-$RUNTIME.txt" || true
+"$BIN" update status --data-dir "$DATA_DIR" | tee "$EVIDENCE_DIR/update-status-$RUNTIME.txt"
+
+echo "=== INSTALL & UNINSTALL SCRIPT CHECK (path with spaces, isolated prefix) ==="
+INSTALL_SH="$(find "$WORK" -maxdepth 2 -type f -name install-unix.sh | head -n 1 || true)"
+UNINSTALL_SH="$(find "$WORK" -maxdepth 2 -type f -name uninstall-unix.sh | head -n 1 || true)"
+if [[ -n "$INSTALL_SH" && -n "$UNINSTALL_SH" ]]; then
+    PREFIX_SPACE="$WORK/my bin dir"
+    bash "$INSTALL_SH" --prefix "$PREFIX_SPACE" --no-collector --yes | tee "$EVIDENCE_DIR/install-unix-$RUNTIME.txt"
+    "$PREFIX_SPACE/octetledger" --version | tee "$EVIDENCE_DIR/installed-version-$RUNTIME.txt"
+    "$PREFIX_SPACE/octetledger" update status --data-dir "$DATA_DIR" > "$EVIDENCE_DIR/installed-update-status-$RUNTIME.txt"
+    # Upgrade in place over existing install and verify rollback copy is created
+    bash "$INSTALL_SH" --prefix "$PREFIX_SPACE" --no-collector --yes >/dev/null
+    test -x "$PREFIX_SPACE/octetledger.rollback"
+    # Uninstall preserving data
+    bash "$UNINSTALL_SH" --prefix "$PREFIX_SPACE" | tee "$EVIDENCE_DIR/uninstall-unix-$RUNTIME.txt"
+    test ! -e "$PREFIX_SPACE/octetledger"
+    test -f "$DATA_DIR/octetledger.db"
+    echo "INSTALL_UNINSTALL_SCRIPTS=OK"
+else
+    echo "INSTALL_UNINSTALL_SCRIPTS=MISSING"
 fi
 
 echo "=== DASHBOARD HTTP CHECK ==="
@@ -136,10 +157,11 @@ kill "$MPID" 2>/dev/null || true
 wait "$MPID" 2>/dev/null || true
 MPID=""
 
-echo "=== SERVICE MANAGER AVAILABILITY ==="
+echo "=== SERVICE MANAGER AVAILABILITY & LIFECYCLE CHECK ==="
 if [[ "$OS_NAME" == "Linux" ]]; then
     if systemctl --user show-environment >/dev/null 2>&1; then
         echo "SYSTEMD_USER=available" | tee "$EVIDENCE_DIR/service-manager-$RUNTIME.txt"
+        loginctl show-user "$(id -un)" -p Linger --value >> "$EVIDENCE_DIR/service-manager-$RUNTIME.txt" 2>/dev/null || true
     else
         echo "SYSTEMD_USER=unavailable" | tee "$EVIDENCE_DIR/service-manager-$RUNTIME.txt"
     fi

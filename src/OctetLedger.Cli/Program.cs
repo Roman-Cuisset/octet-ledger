@@ -446,7 +446,7 @@ static int ManageCollector(string[] arguments)
 {
     var action = arguments.FirstOrDefault()?.ToLowerInvariant() ?? "status";
     if (arguments.Length > 1 && action != "log")
-    { Console.Error.WriteLine("Usage: octetledger collector [install|status|start|stop|uninstall]"); return 2; }
+    { Console.Error.WriteLine("Usage: octetledger collector [install|status|start|stop|restart|uninstall]"); return 2; }
     if (AppDataPaths.IsPortable)
     {
         Console.Error.WriteLine("Collector registration cannot be combined with --data-dir. Use 'octetledger collect --data-dir <directory>' or run 'monitor' in the foreground.");
@@ -474,8 +474,13 @@ static int ManageCollector(string[] arguments)
             case "status":
                 CollectorTaskManager.MigratePortableRegistration();
                 var status = CollectorTaskManager.GetStatus();
+                var serviceManager = CollectorTaskManager.GetServiceManagerInfo();
                 Console.WriteLine($"Collector: {status.State}");
                 if (status.Details is not null) Console.WriteLine($"  {status.Details}");
+                var autostart = serviceManager.AutostartEnabled switch { true => "enabled", false => "disabled", null => "unknown" };
+                Console.WriteLine($"  Service manager: {serviceManager.Manager} ({(serviceManager.Available ? "available" : "unavailable")}, autostart: {autostart})");
+                if (serviceManager.LingerEnabled is { } linger)
+                    Console.WriteLine($"  systemd linger: {(linger ? "enabled" : "disabled")}");
                 return status.Installed ? 0 : 1;
             case "start":
                 var startup = CollectorTaskManager.Start();
@@ -484,8 +489,14 @@ static int ManageCollector(string[] arguments)
                     : "Collector started; first collection is still pending and will complete automatically.");
                 return 0;
             case "stop": CollectorTaskManager.Stop(); Console.WriteLine("Collector stopped."); return 0;
+            case "restart":
+                var restarted = CollectorTaskManager.Restart();
+                Console.WriteLine(restarted == CollectorStartupState.Ready
+                    ? "Collector restarted and collecting."
+                    : "Collector restarted; first collection is still pending and will complete automatically.");
+                return 0;
             case "uninstall": CollectorTaskManager.Uninstall(); Console.WriteLine("Automatic collector removed. Stored statistics were preserved."); return 0;
-            default: Console.Error.WriteLine("Usage: octetledger collector [install|status|start|stop|uninstall]"); return 2;
+            default: Console.Error.WriteLine("Usage: octetledger collector [install|status|start|stop|restart|uninstall]"); return 2;
         }
     }
     catch (Exception exception) when (exception is InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception)
@@ -511,7 +522,7 @@ static int ManageDatabaseCore(string[] arguments)
 {
     var action = arguments.FirstOrDefault()?.ToLowerInvariant() ?? "check";
     if (arguments.Length > 2 || action == "vacuum" && arguments.Length > 1)
-    { Console.Error.WriteLine("Usage: octetledger database [check [path]|backup [path]|restore <path>|retention [days]|vacuum]"); return 2; }
+    { Console.Error.WriteLine("Usage: octetledger database [check [path]|backup|export [path]|restore|import <path>|retention [days]|vacuum|auto-backup [status|enable|disable]]"); return 2; }
     switch (action)
     {
         case "check":
@@ -582,7 +593,7 @@ static int ManageDatabaseCore(string[] arguments)
             using (var store = new TrafficStore()) store.Vacuum();
             Console.WriteLine("Database vacuum completed.");
             return 0;
-        default: Console.Error.WriteLine("Usage: octetledger database [check [path]|backup [path]|restore <path>|retention [days]|vacuum]"); return 2;
+        default: Console.Error.WriteLine("Usage: octetledger database [check [path]|backup|export [path]|restore|import <path>|retention [days]|vacuum|auto-backup [status|enable|disable]]"); return 2;
     }
 }
 
@@ -664,12 +675,12 @@ static int ShowHelp(string[] arguments)
     var text = topic switch
     {
         null => """
-            OctetLedger — private Windows network usage history
+            OctetLedger — private cross-platform network usage history
 
             What do you want to do?
 
             See current transfer rate:
-              octetledger live                  Real-time rate from Windows counters
+              octetledger live                  Real-time rate from live OS counters
 
             See past usage (OctetLedger recorded history):
               octetledger today                 Today's recorded traffic
@@ -678,7 +689,7 @@ static int ShowHelp(string[] arguments)
 
             Check that collection works:
               octetledger status                Data source, collector health, interfaces
-              octetledger doctor                Full installation diagnostics
+              octetledger doctor [--json]       Full non-destructive diagnostics
               octetledger history               Collection gaps, zero measurements, known events
               octetledger diagnostics preview   Preview a local privacy-safe support report
 
@@ -691,7 +702,7 @@ static int ShowHelp(string[] arguments)
               interfaces, interface, collector, database, update, apps, diagnostics
               Run 'octetledger help <command>' for details.
 
-            Key concept: 'summary', 'interfaces', and 'live' show live Windows counters.
+            Key concept: 'summary', 'interfaces', and 'live' show live OS counters.
             'today', 'daily', and 'dashboard' show OctetLedger's persistent recorded history.
             These are different data sources with different lifetimes.
             """,
@@ -726,9 +737,10 @@ static int ShowHelp(string[] arguments)
             by default. Existing destination files are not overwritten.
             """,
         "collector" => """
-            Usage: octetledger collector [install|status|start|stop|uninstall]
+            Usage: octetledger collector [install|status|start|stop|restart|uninstall]
 
-            'install' registers per-user automatic collection; no Administrator rights required.
+            'install' registers per-user automatic collection (Task Scheduler on Windows,
+            systemd --user on Linux, launchd LaunchAgent on macOS); no root/admin required.
             Stored statistics survive collector removal and application uninstall.
             """,
         "database" or "db" => """
@@ -742,10 +754,12 @@ static int ShowHelp(string[] arguments)
               auto-backup status|enable|disable
             """,
         "update" => """
-            Usage: octetledger update [check|install|rollback|status|enable|disable]
+            Usage: octetledger update [check|install|rollback|recover|status|enable|disable]
 
-            Installation is always explicit. Downloads are size-limited, checksummed, validated,
-            and rollback-capable. Automatic checks only print an availability notice.
+            Installation is always explicit. Downloads are size-limited, checksummed (SHA-256),
+            validated, and rollback-capable on Windows, Linux, and macOS. Managed package
+            installations (e.g., Homebrew, system packages) are never overwritten.
+            Automatic checks only print an availability notice.
             """,
         "budget" => """
             Usage: octetledger budget [status|set <size>|remove]
@@ -765,30 +779,38 @@ static int ShowHelp(string[] arguments)
             estimated ETW payload bytes by process name only during explicit monitoring windows.
             These estimates may differ from interface counters and are not billing-grade totals.
             """,
+        "doctor" => """
+            Usage: octetledger doctor [--json]
+
+            Runs non-destructive, offline diagnostics covering version, OS/architecture,
+            network provider, collector and service manager state, autostart, paths,
+            permissions, configuration, SQLite schema/integrity, update availability, and
+            platform-specific limitations. Exit codes: 0 healthy, 1 issue(s), 2 bad args.
+            """,
         "status" => """
             Usage: octetledger status
 
             Shows database location, collector health, last success, next expected collection,
-            observation detail and interruptions, current Windows counters and stored traffic.
-            Windows counters and OctetLedger history cover different time windows.
+            observation detail and interruptions, current OS counters and stored traffic.
+            Live OS counters and OctetLedger history cover different time windows.
             """,
         "interfaces" or "iflist" => """
             Usage: octetledger interfaces [--all]
 
-            Lists current Windows interface counters. These are live values that can reset after
+            Lists current OS interface counters. These are live values that can reset after
             a reboot, driver restart, or adapter disable/enable. They are not OctetLedger history.
             Use 'octetledger daily' for recorded traffic.
             """,
         "live" => """
             Usage: octetledger live [--interval N] [--interface <name-or-id>]
 
-            Shows real-time transfer rate measured between successive Windows counter reads.
+            Shows real-time transfer rate measured between successive OS counter reads.
             This is a live measurement, not stored data. Press Ctrl+C to stop.
             """,
         "summary" => """
             Usage: octetledger [summary] [--all] [--interface <name-or-id>]
 
-            Shows current Windows interface counters for the selected interface(s).
+            Shows current OS interface counters for the selected interface(s).
             These are cumulative values that can reset independently of OctetLedger history.
             Use 'octetledger today' for recorded traffic.
             """,
