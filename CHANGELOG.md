@@ -1,8 +1,15 @@
 # Changelog
 
-## 0.15.0 (Unreleased — M1)
+## 0.15.0 (Unreleased — M2 qualified, awaiting M3 authorization)
 
-> **Status**: Development complete on `feat/v0.15.0-m1`; pending native M2 qualification across all six platforms.
+> **Status**: Qualified natively across all six platforms (`win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`) on commit `ffbc56e` (GitHub Actions run `52791246890`): **2,031 passing tests, 0 failures, 8 Windows-only skips on Unix**. Not yet tagged or released.
+
+### M2 qualification fixes & hardening
+
+- **Unix updater durability**: flush copied binaries and transaction journals with `FileStream.Flush(flushToDisk: true)` and call POSIX `fsync(dirfd)` (using arch-neutral `O_RDONLY = 0` and UTF-8 `byte[]` marshaling for `CA2101`) after atomic renames; surface corrupt transaction journals in `doctor` and `update status`; clean leftover temp backup files during idempotent recovery without touching `octetledger.rollback`.
+- **Unix rollback compatibility fix (`0528b34`)**: populate `ProcessStartInfo.ArgumentList` before calling `Process.Start` in `UnixUpdateManager.CheckDatabaseCompatibilityAsync` so `database check` actually executes against the candidate database.
+- **macOS `launchd` restart fix (`6777127`)**: re-bootstrap the `LaunchAgent` (`bootout` + `bootstrap`) on explicit `collector start`/`restart` to avoid stalling 15+ seconds on `ThrottleInterval=15`, while preserving throttling for real crash loops.
+- **Real native M2 qualification**: verified `v0.14.0 → v0.15.0` migration via `install-unix.sh`, real `0.15.0 → 0.15.99` integrated update/rollback/incompatible-DB-refusal/read-only-dir-refusal, real `systemd --user` & `launchd` `install`/`status`/`dup`/`TMPDIR`-mismatch/`restart`/`stop`/`start`/`kill -9` crash recovery/`uninstall`, and **live macOS >4 GiB `lo0` loopback counter continuity** (`4.08 GiB` RX/TX exact match with `netstat` on both Intel and Apple Silicon).
 
 ### Native platform integration & functional parity
 

@@ -417,9 +417,9 @@ See the full [Privacy Policy](PRIVACY.md).
 
 See the official [OctetLedger Roadmap (v0.13.0 to v1.0.0)](docs/ROADMAP.md) for the current
 stable release baseline (v0.14.0), active milestone (v0.15.0 native platform integration and full
-functional parity — M1 in development), versioning policy, permanent priorities, and architectural
-constraints. See [docs/FUNCTIONAL_PARITY.md](docs/FUNCTIONAL_PARITY.md) for the cross-platform
-feature matrix.
+functional parity — M2 natively qualified, awaiting M3 publication), versioning policy, permanent
+priorities, and architectural constraints. See [docs/FUNCTIONAL_PARITY.md](docs/FUNCTIONAL_PARITY.md)
+for the cross-platform feature matrix.
 
 ## License
 
