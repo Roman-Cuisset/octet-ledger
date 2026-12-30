@@ -90,11 +90,9 @@ def read_lo0_netstat():
     ib_idx, ob_idx = header.index("Ibytes"), header.index("Obytes")
     for line in lines[1:]:
         cols = line.split()
-        if "<Link#" in line and len(cols) >= len(header):
-            # Link rows lack an Address column relative to IP rows; index from the right matches Obytes/Ibytes cleanly.
-            return int(cols[-1 - (len(header) - 1 - ib_idx)]), int(cols[-1 - (len(header) - 1 - ob_idx)])
-        if len(cols) > max(ib_idx, ob_idx) and "<Link#" in line:
-            return int(cols[ib_idx]), int(cols[ob_idx])
+        if "<Link#" in line and len(cols) >= 10:
+            # Link rows omit the empty Address column, so indexing from the right yields exact Ibytes/Obytes.
+            return int(cols[ib_idx - len(header)]), int(cols[ob_idx - len(header)])
     return None
 
 before = read_lo0_netstat()
