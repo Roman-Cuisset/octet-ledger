@@ -778,7 +778,9 @@ internal static class UnixUpdateManager
         var fd = -1;
         try
         {
-            fd = PosixOpen(directory, openReadOnly);
+            var utf8Path = new byte[Encoding.UTF8.GetByteCount(directory) + 1];
+            Encoding.UTF8.GetBytes(directory, utf8Path);
+            fd = PosixOpen(utf8Path, openReadOnly);
             if (fd >= 0) _ = PosixFsync(fd);
         }
         catch (DllNotFoundException) { }
@@ -789,8 +791,8 @@ internal static class UnixUpdateManager
         }
     }
 
-    [DllImport("libc", EntryPoint = "open", CharSet = CharSet.Ansi, SetLastError = true)]
-    private static extern int PosixOpen(string path, int oflag);
+    [DllImport("libc", EntryPoint = "open", SetLastError = true)]
+    private static extern int PosixOpen(byte[] path, int oflag);
 
     [DllImport("libc", EntryPoint = "fsync", SetLastError = true)]
     private static extern int PosixFsync(int fd);
