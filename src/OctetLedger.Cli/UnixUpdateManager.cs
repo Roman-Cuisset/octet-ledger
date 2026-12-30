@@ -868,16 +868,18 @@ internal static class UnixUpdateManager
 
     private static async Task<bool> CheckDatabaseCompatibilityAsync(string executable, string databasePath, CancellationToken cancellationToken)
     {
-        using var process = Process.Start(new ProcessStartInfo(executable)
+        var startInfo = new ProcessStartInfo(executable)
         {
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             CreateNoWindow = true
-        }) ?? throw new InvalidOperationException($"Executable '{executable}' could not be started for database compatibility check.");
-        process.StartInfo.ArgumentList.Add("database");
-        process.StartInfo.ArgumentList.Add("check");
-        process.StartInfo.ArgumentList.Add(databasePath);
+        };
+        startInfo.ArgumentList.Add("database");
+        startInfo.ArgumentList.Add("check");
+        startInfo.ArgumentList.Add(databasePath);
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException($"Executable '{executable}' could not be started for database compatibility check.");
         _ = await UpdateInstaller.ReadProcessOutputAsync(
             process,
             TimeSpan.FromSeconds(OctetLedgerDefaults.ExternalProcessTimeoutSeconds),
