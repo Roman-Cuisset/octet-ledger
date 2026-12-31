@@ -31,6 +31,11 @@ on:
         required: false
         type: boolean
         default: false
+      linux_arm64_browser_only:
+        description: "With only_linux_arm64, verify Chromium separately on Ubuntu 22.04"
+        required: false
+        type: boolean
+        default: false
       linux_candidate_sha:
         description: "Exact source commit for a targeted Linux rerun"
         required: false
@@ -311,7 +316,7 @@ jobs:
           if-no-files-found: error
 
   linux:
-    if: ${{ inputs.only_osx_x64 != true && inputs.only_osx_arm64 != true }}
+    if: ${{ inputs.only_osx_x64 != true && inputs.only_osx_arm64 != true && inputs.linux_arm64_browser_only != true }}
     strategy:
       fail-fast: false
       matrix:
@@ -436,6 +441,44 @@ jobs:
         with:
           name: package-${{ matrix.runtime }}
           path: artifacts/packages/*
+          if-no-files-found: error
+
+  linux-arm64-browser:
+    if: ${{ inputs.only_linux_arm64 == true && inputs.linux_arm64_browser_only == true }}
+    runs-on: ubuntu-22.04-arm
+    steps:
+      - name: Check out qualification source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.linux_candidate_sha || github.sha }}
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Verify sandbox and run browser tests
+        run: |
+          test "$RUNNER_ARCH" = ARM64
+          mkdir -p artifacts/validation
+          git rev-parse HEAD > artifacts/validation/source-linux-arm64-browser.txt
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ol-chromium"
+          timeout 240s npx --yes playwright@1.57.0 install --with-deps --no-shell chromium
+          export OCTETLEDGER_TEST_BROWSER="$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -name chrome -print -quit)"
+          test -x "$OCTETLEDGER_TEST_BROWSER"
+          timeout 30s "$OCTETLEDGER_TEST_BROWSER" --headless=new --disable-background-networking \
+            --user-data-dir="$RUNNER_TEMP/ol-browser-check" --dump-dom about:blank \
+            > artifacts/validation/browser-probe-linux-arm64-22.04.txt 2>&1
+          dotnet test --configuration Release \
+            --filter 'FullyQualifiedName~DashboardChartTests|FullyQualifiedName~DashboardCoverageTests|FullyQualifiedName~DashboardSecurityTests|FullyQualifiedName~DashboardApplicationTests' \
+            --results-directory artifacts/validation --logger 'trx;LogFileName=browser-linux-arm64.trx'
+
+      - name: Retain browser evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: browser-linux-arm64
+          path: artifacts/validation/*
           if-no-files-found: error
 
   macos:
