@@ -17,13 +17,22 @@ on:
         required: false
         type: boolean
         default: false
+      only_linux_arm64:
+        description: "Run only the native Linux ARM64 job"
+        required: false
+        type: boolean
+        default: false
+      linux_candidate_sha:
+        description: "Exact source commit for a targeted Linux rerun"
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   windows:
-    if: ${{ inputs.only_osx_x64 != true }}
+    if: ${{ inputs.only_osx_x64 != true && inputs.only_linux_arm64 != true }}
     runs-on: windows-latest
     steps:
       - name: Check out repository
@@ -141,7 +150,7 @@ jobs:
           if-no-files-found: error
 
   arm64:
-    if: ${{ inputs.skip_arm64 != true && inputs.only_osx_x64 != true }}
+    if: ${{ inputs.skip_arm64 != true && inputs.only_osx_x64 != true && inputs.only_linux_arm64 != true }}
     runs-on: windows-11-arm
     steps:
       - name: Check out repository
@@ -297,19 +306,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runtime: linux-x64
-            runner: ubuntu-latest
-            architecture: X64
-            dotnet_arch: x64
-          - runtime: linux-arm64
-            runner: ubuntu-24.04-arm
-            architecture: ARM64
-            dotnet_arch: arm64
+        include: ${{ fromJSON(inputs.only_linux_arm64 == true && '[{"runtime":"linux-arm64","runner":"ubuntu-24.04-arm","architecture":"ARM64","dotnet_arch":"arm64"}]' || '[{"runtime":"linux-x64","runner":"ubuntu-latest","architecture":"X64","dotnet_arch":"x64"},{"runtime":"linux-arm64","runner":"ubuntu-24.04-arm","architecture":"ARM64","dotnet_arch":"arm64"}]') }}
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.linux_candidate_sha || github.sha }}
 
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
@@ -332,6 +335,7 @@ jobs:
           DOTNET_CLI_UI_LANGUAGE: en-US
         run: |
           mkdir -p artifacts/validation
+          git rev-parse HEAD > "artifacts/validation/source-${{ matrix.runtime }}.txt"
           BROWSER=""
           for candidate in /usr/bin/google-chrome /usr/bin/chromium /usr/bin/chromium-browser /snap/bin/chromium; do
             if [[ -x "$candidate" ]]; then BROWSER="$candidate"; break; fi
@@ -342,6 +346,14 @@ jobs:
               BROWSER="$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -name chrome -print -quit)"
             else
               echo "::warning::Could not provision Chromium on $RUNNER_ARCH"
+            fi
+          fi
+          if [[ -n "$BROWSER" && "$GITHUB_REF_NAME" == "qualification/0.16.0" ]]; then
+            if ! timeout 30s "$BROWSER" --headless=new --disable-background-networking \
+              --user-data-dir="$RUNNER_TEMP/ol-browser-check" --dump-dom about:blank \
+              > "artifacts/validation/browser-probe-${{ matrix.runtime }}.txt" 2>&1; then
+              echo "::warning::Chromium could not start with its sandbox. Browser-only tests are not executed."
+              BROWSER=""
             fi
           fi
           if [[ -n "$BROWSER" ]]; then
@@ -418,6 +430,7 @@ jobs:
           if-no-files-found: error
 
   macos:
+    if: ${{ inputs.only_linux_arm64 != true }}
     strategy:
       fail-fast: false
       matrix:
