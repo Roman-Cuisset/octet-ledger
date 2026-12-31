@@ -16,10 +16,10 @@ internal sealed class WindowsApplicationTrafficProvider : IApplicationTrafficCap
     public AppTrafficAvailability GetAvailability() => Capability;
 
     public Task CaptureAsync(Func<AppTrafficBatch, ValueTask> publish, CancellationToken cancellationToken) =>
-        CaptureAsync(publish, cancellationToken, null);
+        CaptureAsync(publish, null, cancellationToken);
 
-    internal async Task CaptureAsync(Func<AppTrafficBatch, ValueTask> publish, CancellationToken cancellationToken,
-        string? ownershipPath)
+    internal static async Task CaptureAsync(Func<AppTrafficBatch, ValueTask> publish, string? ownershipPath,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(publish);
         if (cancellationToken.IsCancellationRequested) return;

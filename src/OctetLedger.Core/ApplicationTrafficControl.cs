@@ -50,10 +50,10 @@ public sealed class ApplicationTrafficControl
             var watcher = WatchForStopAsync(stopping);
             try
             {
-                if (OperatingSystem.IsWindows() && provider is WindowsApplicationTrafficProvider etw)
+                if (OperatingSystem.IsWindows() && provider is WindowsApplicationTrafficProvider)
                 {
                     var ownershipPath = Path.Combine(Path.GetDirectoryName(runPath)!, "windows-etw-ownership.json");
-                    await etw.CaptureAsync(publish, stopping.Token, ownershipPath).ConfigureAwait(false);
+                    await WindowsApplicationTrafficProvider.CaptureAsync(publish, ownershipPath, stopping.Token).ConfigureAwait(false);
                 }
                 else await provider.CaptureAsync(publish, stopping.Token).ConfigureAwait(false);
             }

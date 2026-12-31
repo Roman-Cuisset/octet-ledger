@@ -3,7 +3,11 @@ name: Windows ETW qualification probes
 on:
   push:
     branches: [qualification/0.16.0]
-    paths: ['.github/workflows/app-traffic-m2.yml', 'scripts/probe-etw-lifecycle.py']
+    paths:
+      - '.github/workflows/app-traffic-m2.yml'
+      - 'scripts/probe-etw-lifecycle.py'
+      - 'src/OctetLedger.Core/Platform/WindowsApplicationTrafficProvider.cs'
+      - 'src/OctetLedger.Core/Platform/WindowsEtwOwnership.cs'
   workflow_dispatch:
 
 permissions:
