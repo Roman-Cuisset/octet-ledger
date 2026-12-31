@@ -1,9 +1,11 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Microsoft.Diagnostics.Tracing.Parsers;
 using Microsoft.Diagnostics.Tracing.Session;
 
 namespace OctetLedger.Core;
 
+[SupportedOSPlatform("windows")]
 internal sealed class WindowsApplicationTrafficProvider : IApplicationTrafficCaptureProvider
 {
     private const string Permissions = "A token permitted to create a real-time system ETW logger. Administrator normally works; local ETW policy controls delegated access.";
@@ -13,12 +15,17 @@ internal sealed class WindowsApplicationTrafficProvider : IApplicationTrafficCap
 
     public AppTrafficAvailability GetAvailability() => Capability;
 
-    public async Task CaptureAsync(Func<AppTrafficBatch, ValueTask> publish, CancellationToken cancellationToken)
+    public Task CaptureAsync(Func<AppTrafficBatch, ValueTask> publish, CancellationToken cancellationToken) =>
+        CaptureAsync(publish, cancellationToken, null);
+
+    internal async Task CaptureAsync(Func<AppTrafficBatch, ValueTask> publish, CancellationToken cancellationToken,
+        string? ownershipPath)
     {
         ArgumentNullException.ThrowIfNull(publish);
         if (cancellationToken.IsCancellationRequested) return;
+        if (ownershipPath is not null) WindowsEtwOwnership.Recover(ownershipPath);
         var captureId = Guid.NewGuid();
-        using var session = new TraceEventSession($"OctetLedger-Applications-{Environment.ProcessId}-{captureId:N}", TraceEventSessionOptions.NoRestartOnCreate)
+        using var session = new TraceEventSession(WindowsEtwOwnership.SessionName(Environment.ProcessId, captureId), TraceEventSessionOptions.NoRestartOnCreate)
         {
             StopOnDispose = true
         };
@@ -30,6 +37,7 @@ internal sealed class WindowsApplicationTrafficProvider : IApplicationTrafficCap
         {
             throw new UnauthorizedAccessException(Permissions, exception);
         }
+        if (ownershipPath is not null) WindowsEtwOwnership.Remember(ownershipPath, captureId);
 
         var source = session.Source;
         var capture = new ApplicationTrafficAggregation();
@@ -119,6 +127,7 @@ internal sealed class WindowsApplicationTrafficProvider : IApplicationTrafficCap
                 try { await processing.ConfigureAwait(false); }
                 catch (Exception) { /* Preserve the original failure. */ }
             }
+            if (ownershipPath is not null) WindowsEtwOwnership.ForgetAfterStop(ownershipPath, captureId);
         }
     }
 }

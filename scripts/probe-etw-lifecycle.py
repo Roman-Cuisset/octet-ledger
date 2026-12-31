@@ -17,7 +17,10 @@ def call(executable, directory, *arguments):
 
 
 def sessions():
-    query = subprocess.run(["logman", "query", "-ets"], capture_output=True, text=True, timeout=15, check=True)
+    query = subprocess.run(["logman", "query", "-ets"], capture_output=True, text=True, timeout=15)
+    if query.returncode & 0xFFFFFFFF == 0x80071068:  # logman with no active ETW consumers on ARM64
+        return set()
+    query.check_returncode()
     return set(re.findall(r"(?im)^\s*(OctetLedger-Applications-\d+-[0-9a-f]{32})\s+", query.stdout))
 
 
@@ -73,6 +76,10 @@ def native_probe(executable):
             active = sessions()
             assert first_name in active and second_name not in active, "Graceful stop affected a separate session."
 
+            neighbor = start(executable, second_dir)
+            processes.append(neighbor)
+            neighbor_name = own_session(neighbor, initial)
+            owned.add(neighbor_name)
             first.kill()
             first.communicate(timeout=10)
             residual = first_name in sessions()
@@ -81,7 +88,10 @@ def native_probe(executable):
             replacement_name = own_session(replacement, initial)
             owned.add(replacement_name)
             recovered = first_name not in sessions()
+            assert recovered, "The interrupted capture's session was not recovered."
+            assert neighbor_name in sessions(), "Recovery stopped the separate profile's session."
             graceful(executable, first_dir, replacement)
+            graceful(executable, second_dir, neighbor)
             assert replacement_name not in sessions(), "Restarted capture leaked its ETW session."
             assert json.loads(call(executable, first_dir, "status", "--json").stdout)["running"] is False
             print(json.dumps({

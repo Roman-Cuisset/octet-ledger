@@ -43,25 +43,35 @@ public sealed class ApplicationTrafficControl
         ArgumentNullException.ThrowIfNull(provider);
         ArgumentNullException.ThrowIfNull(publish);
         cancellationToken.ThrowIfCancellationRequested();
-        CollectorProcessLock running;
-        using (AcquireControl())
-        {
-            running = CollectorProcessLock.TryAcquireFile(runPath)
-                ?? throw new InvalidOperationException("Application traffic is already being captured in this data directory.");
-            try { File.Delete(stopPath); }
-            catch { running.Dispose(); throw; }
-        }
+        var running = AcquireCaptureLease();
         using (running)
         using (var stopping = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
         {
             var watcher = WatchForStopAsync(stopping);
-            try { await provider.CaptureAsync(publish, stopping.Token).ConfigureAwait(false); }
+            try
+            {
+                if (OperatingSystem.IsWindows() && provider is WindowsApplicationTrafficProvider etw)
+                {
+                    var ownershipPath = Path.Combine(Path.GetDirectoryName(runPath)!, "windows-etw-ownership.json");
+                    await etw.CaptureAsync(publish, stopping.Token, ownershipPath).ConfigureAwait(false);
+                }
+                else await provider.CaptureAsync(publish, stopping.Token).ConfigureAwait(false);
+            }
             finally
             {
                 await stopping.CancelAsync().ConfigureAwait(false);
                 await watcher.ConfigureAwait(false);
             }
         }
+    }
+
+    internal CollectorProcessLock AcquireCaptureLease()
+    {
+        using var control = AcquireControl();
+        var running = CollectorProcessLock.TryAcquireFile(runPath)
+            ?? throw new InvalidOperationException("Application traffic is already being captured in this data directory.");
+        try { File.Delete(stopPath); return running; }
+        catch { running.Dispose(); throw; }
     }
 
     private CollectorProcessLock AcquireControl() => CollectorProcessLock.TryAcquireFile(controlPath)
