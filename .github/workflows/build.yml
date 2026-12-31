@@ -18,10 +18,19 @@ on:
         type: boolean
         default: false
       only_osx_arm64:
-        description: "Run only Apple Silicon qualification on macOS 26"
+        description: "Run only Apple Silicon qualification"
         required: false
         type: boolean
         default: false
+      osx_arm64_runner:
+        description: "Runner image for targeted Apple Silicon qualification"
+        required: false
+        type: choice
+        options:
+          - macos-26
+          - macos-15
+          - xcode-27
+        default: macos-26
       macos_candidate_sha:
         description: "Exact source commit for a targeted macOS rerun"
         required: false
@@ -487,7 +496,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(inputs.only_osx_arm64 == true && '[{"runtime":"osx-arm64","runner":"macos-26","architecture":"ARM64","dotnet_arch":"arm64"}]' || inputs.only_osx_x64 == true && '[{"runtime":"osx-x64","runner":"macos-15-intel","architecture":"X64","dotnet_arch":"x64"}]' || '[{"runtime":"osx-x64","runner":"macos-15-intel","architecture":"X64","dotnet_arch":"x64"},{"runtime":"osx-arm64","runner":"macos-15","architecture":"ARM64","dotnet_arch":"arm64"}]') }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ inputs.only_osx_arm64 == true && inputs.osx_arm64_runner || matrix.runner }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
