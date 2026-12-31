@@ -10,14 +10,15 @@ namespace OctetLedger.Tests;
 
 internal static class DashboardBrowser
 {
-    internal static async Task VerifyAsync(object payload, string assertions, int viewportWidth = 1000)
+    internal static async Task VerifyAsync(object payload, string assertions, int viewportWidth = 1000,
+        object? applicationPayload = null)
     {
         var browserPath = FindBrowser();
         var verification = $$"""
             function verifyDashboard(){
               if(!chartState.data){setTimeout(verifyDashboard,20);return;}
               // Let resource/error handlers run before checking hostile data.
-              setTimeout(()=>{
+              setTimeout(async()=>{
                 try{
                   const check=(condition,message)=>{if(!condition)throw new Error(message);};
                   {{assertions}}
@@ -39,7 +40,8 @@ internal static class DashboardBrowser
         listener.Start();
         var timeoutSeconds = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? 120 : 60;
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
-        var server = ServeAsync(listener, verification, JsonSerializer.SerializeToUtf8Bytes(payload), cancellation.Token);
+        var server = ServeAsync(listener, verification, JsonSerializer.SerializeToUtf8Bytes(payload),
+            applicationPayload is null ? null : JsonSerializer.SerializeToUtf8Bytes(applicationPayload), cancellation.Token);
         using var browser = new Process
         {
             StartInfo = new ProcessStartInfo(browserPath)
@@ -110,7 +112,8 @@ internal static class DashboardBrowser
         }
     }
 
-    private static async Task ServeAsync(HttpListener listener, string verification, byte[] payload, CancellationToken cancellationToken)
+    private static async Task ServeAsync(HttpListener listener, string verification, byte[] payload,
+        byte[]? applicationPayload, CancellationToken cancellationToken)
     {
         var html = Encoding.UTF8.GetString(DashboardAssets.Files["/"].Bytes)
             .Replace("</body>", "<script src=\"/verify.js\" defer></script></body>", StringComparison.Ordinal);
@@ -127,6 +130,20 @@ internal static class DashboardBrowser
                 var context = await listener.GetContextAsync().WaitAsync(cancellationToken);
                 using var response = context.Response;
                 DashboardHttp.SetHeaders(response);
+                if (applicationPayload is not null && context.Request.Url?.AbsolutePath == "/api/applications")
+                {
+                    if (context.Request.QueryString["search"] == "fixture-error")
+                    {
+                        response.StatusCode = 503;
+                        continue;
+                    }
+                    var bytes = context.Request.QueryString["search"] == "fixture-empty"
+                        ? EmptyApplicationFixture : applicationPayload;
+                    response.ContentType = "application/json; charset=utf-8";
+                    response.ContentLength64 = bytes.Length;
+                    await response.OutputStream.WriteAsync(bytes, cancellationToken);
+                    continue;
+                }
                 if (!files.TryGetValue(context.Request.Url?.AbsolutePath ?? "", out var asset))
                 {
                     response.StatusCode = 404;
@@ -140,6 +157,12 @@ internal static class DashboardBrowser
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
         catch (HttpListenerException) when (cancellationToken.IsCancellationRequested) { }
     }
+
+    private static readonly byte[] EmptyApplicationFixture = """
+        {"active":false,"applications":[],"hours":[],"rates":[],"hasNext":false,
+         "coverage":{"measuredIntervals":0,"reportedEventsLost":null},
+         "capability":{"platformMechanism":"fixture","limitations":"Example limitation"}}
+        """u8.ToArray();
 
     private static string FindBrowser()
     {

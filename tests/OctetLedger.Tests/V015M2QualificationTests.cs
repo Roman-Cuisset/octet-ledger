@@ -10,6 +10,7 @@ using OctetLedger.Core;
 
 namespace OctetLedger.Tests;
 
+[Collection("Process-wide qualification state")]
 public class V015M2QualificationTests
 {
     [Fact]
@@ -248,6 +249,12 @@ public class V015M2QualificationTests
                 UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
                 UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
 
+            var previousVersionOutput = RunVersion(target);
+            var previousVersion = Version.Parse(previousVersionOutput["OctetLedger ".Length..]);
+            var nextVersionOutput = RunVersion(nextBin);
+            var nextVersion = Version.Parse(nextVersionOutput["OctetLedger ".Length..]);
+            Assert.True(nextVersion > previousVersion);
+
             // Create realistic v7 database with traffic & zero spans before update.
             using (var store = new TrafficStore(dbPath))
             {
@@ -261,7 +268,7 @@ public class V015M2QualificationTests
             Assert.Equal(5000, beforeTx);
 
             var nextBytes = File.ReadAllBytes(nextBin);
-            var (archive, checksum) = CreateTarGz(temp.FullName, $"OctetLedger-0.15.99-{runtime}/octetledger", nextBytes);
+            var (archive, checksum) = CreateTarGz(temp.FullName, $"OctetLedger-{nextVersion}-{runtime}/octetledger", nextBytes);
 
             var hooks = new UnixUpdateHooks
             {
@@ -276,22 +283,22 @@ public class V015M2QualificationTests
                 GetCollectorState = () => (Installed: false, Running: false)
             };
 
-            // 1. Real integrated update 0.15.0 -> 0.15.99
+            // 1. Real integrated update to the test-only next version.
             using var client = new HttpClient();
-            await UnixUpdateManager.InstallAsync(MakeRelease("0.15.99", runtime), client, target, dbPath, hooks);
-            Assert.Equal("OctetLedger 0.15.99", RunVersion(target));
+            await UnixUpdateManager.InstallAsync(MakeRelease(nextVersion.ToString(), runtime), client, target, dbPath, hooks);
+            Assert.Equal(nextVersionOutput, RunVersion(target));
             var (afterUpRx, afterUpTx) = ReadDbTotals(dbPath);
             Assert.Equal(beforeRx, afterUpRx);
             Assert.Equal(beforeTx, afterUpTx);
             Assert.True(File.Exists(Path.Combine(installDir.FullName, UnixUpdateManager.RollbackFileName)));
 
-            // 2. Real rollback 0.15.99 -> 0.15.0 (compatible v7 DB checked by real binary subprocess)
+            // 2. Real rollback to the previous binary and its compatibility check against v7.
             var restoredVersion = await UnixUpdateManager.RollbackAsync(target, dbPath, new UnixUpdateHooks
             {
                 GetCollectorState = () => (Installed: false, Running: false)
             });
-            Assert.Equal(new Version(0, 15, 0), restoredVersion);
-            Assert.Equal("OctetLedger 0.15.0", RunVersion(target));
+            Assert.Equal(previousVersion, restoredVersion);
+            Assert.Equal(previousVersionOutput, RunVersion(target));
             var (afterRbRx, afterRbTx) = ReadDbTotals(dbPath);
             Assert.Equal(beforeRx, afterRbRx);
             Assert.Equal(beforeTx, afterRbTx);
@@ -311,7 +318,7 @@ public class V015M2QualificationTests
                 {
                     GetCollectorState = () => (Installed: false, Running: false)
                 }));
-            Assert.Equal("OctetLedger 0.15.0", RunVersion(target));
+            Assert.Equal(previousVersionOutput, RunVersion(target));
 
             // 4. Read-only directory refusal on Unix (skip only if running as root)
             var roDir = temp.CreateSubdirectory("readonly");
@@ -326,7 +333,7 @@ public class V015M2QualificationTests
                 {
                     Assert.False(info.IsWritable);
                     await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-                        UnixUpdateManager.InstallAsync(MakeRelease("0.15.99", runtime), client, roTarget, dbPath, hooks));
+                        UnixUpdateManager.InstallAsync(MakeRelease(nextVersion.ToString(), runtime), client, roTarget, dbPath, hooks));
                 }
             }
             finally

@@ -78,10 +78,14 @@ try {
         $captureError = $errorTask.GetAwaiter().GetResult()
         if ($monitor.ExitCode -ne 0) { throw "The $transport ETW monitor failed: $captureError" }
         $monitor.Dispose(); $monitor = $null
-        $totalsText = (& $probe totals (Join-Path $data 'octetledger.db') 'OctetLedger.IPv6Probe.exe') -join "`n"
-        $totalsExit = $LASTEXITCODE
-        $totals = $totalsText | ConvertFrom-Json
-        if ($totalsExit -ne 0 -or $totals.bytesReceived -le 0 -or $totals.bytesSent -le 0) {
+        $report = (& $exe apps top --count 100 --format json --data-dir $data) -join "`n"
+        if ($LASTEXITCODE -ne 0) { throw "The application traffic report failed." }
+        $reported = ($report | ConvertFrom-Json).applications | Where-Object { $_.application.name -eq 'OctetLedger.IPv6Probe.exe' }
+        $totals = @{
+            bytesReceived = ($reported | Measure-Object -Property bytesReceived -Sum).Sum
+            bytesSent = ($reported | Measure-Object -Property bytesSent -Sum).Sum
+        }
+        if ($totals.bytesReceived -le 0 -or $totals.bytesSent -le 0) {
             throw "No bidirectional $transport IPv6 ETW bytes were stored for the isolated probe. Loopback sockets alone are not a pass; this Windows ETW configuration may not emit the required events."
         }
         $visible = (& $exe apps top --count 100 --data-dir $data) -join "`n"
@@ -100,9 +104,8 @@ catch { $evidence.reason = $_.Exception.Message; Write-Warning "$($evidence.stat
 finally {
     if ($null -ne $monitor) {
         if (-not $monitor.HasExited -and -not $monitor.WaitForExit(25000)) {
-            # Stop only the uniquely named session owned by this fixture before terminating it.
-            & logman.exe stop "OctetLedger-Applications-$($monitor.Id)" -ets 2>$null | Out-Null
-            $monitor.Kill($true); $monitor.WaitForExit()
+            & $exe apps stop --data-dir $data | Out-Null
+            if (-not $monitor.WaitForExit(10000)) { $monitor.Kill($true); $monitor.WaitForExit() }
         }
         $monitor.Dispose()
     }

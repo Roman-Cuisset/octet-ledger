@@ -522,7 +522,7 @@ static int ManageDatabaseCore(string[] arguments)
 {
     var action = arguments.FirstOrDefault()?.ToLowerInvariant() ?? "check";
     if (arguments.Length > 2 || action == "vacuum" && arguments.Length > 1)
-    { Console.Error.WriteLine("Usage: octetledger database [check [path]|backup|export [path]|restore|import <path>|retention [days]|vacuum|auto-backup [status|enable|disable]]"); return 2; }
+    { Console.Error.WriteLine("Usage: octetledger database [check [path]|backup [path]|backup-profile <directory>|export [path]|restore|import <path>|retention [days]|vacuum|auto-backup [status|enable|disable]]"); return 2; }
     switch (action)
     {
         case "check":
@@ -537,8 +537,13 @@ static int ManageDatabaseCore(string[] arguments)
                 var destination = arguments.Skip(1).FirstOrDefault() ?? Path.Combine(Environment.CurrentDirectory, $"OctetLedger-backup-{DateTime.Now:yyyyMMdd-HHmmss}.db");
                 using var store = new TrafficStore();
                 Console.WriteLine($"Database backup created: {store.Backup(destination)}");
+                Console.WriteLine("Scope: interface database and legacy application rows. Use 'database backup-profile' for both databases.");
                 return 0;
             }
+        case "backup-profile":
+            if (arguments.Length != 2 || string.IsNullOrWhiteSpace(arguments[1]))
+            { Console.Error.WriteLine("Usage: octetledger database backup-profile <new-directory>"); return 2; }
+            return ApplicationTrafficCommand.BackupProfile(arguments[1]);
         case "restore":
         case "import":
             {
@@ -581,6 +586,7 @@ static int ManageDatabaseCore(string[] arguments)
                     Console.WriteLine($"Automatic backups: {(settings.AutomaticBackups ? "enabled" : "disabled")}");
                     Console.WriteLine($"Last backup: {settings.LastAutomaticBackupUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) ?? "never"}");
                     Console.WriteLine($"Directory: {AutomaticBackup.BackupDirectory}");
+                    Console.WriteLine("Scope: interface database and legacy application rows.");
                     return 0;
                 }
                 if (setting is not ("enable" or "disable"))
@@ -593,7 +599,7 @@ static int ManageDatabaseCore(string[] arguments)
             using (var store = new TrafficStore()) store.Vacuum();
             Console.WriteLine("Database vacuum completed.");
             return 0;
-        default: Console.Error.WriteLine("Usage: octetledger database [check [path]|backup|export [path]|restore|import <path>|retention [days]|vacuum|auto-backup [status|enable|disable]]"); return 2;
+        default: Console.Error.WriteLine("Usage: octetledger database [check [path]|backup [path]|backup-profile <directory>|export [path]|restore|import <path>|retention [days]|vacuum|auto-backup [status|enable|disable]]"); return 2;
     }
 }
 
@@ -747,7 +753,8 @@ static int ShowHelp(string[] arguments)
             Usage: octetledger database <action>
 
               check [path]               Validate SQLite integrity and OctetLedger schema
-              export [path]              Create a consistent backup
+              export [path]              Back up the interface database and legacy application rows
+              backup-profile <directory> Back up both databases as separate SQLite snapshots
               import <path>              Validate and atomically restore a backup
               retention [days]           Archive old minutes into daily totals
               vacuum                     Reclaim unused SQLite space
@@ -773,11 +780,12 @@ static int ShowHelp(string[] arguments)
             Serves a read-only dashboard on 127.0.0.1 only. It is not exposed to the network.
             """,
         "apps" => """
-            Usage: octetledger apps [top [--days N] [--count N]|monitor [--seconds N]]
+            Usage: octetledger apps [top|history|capabilities|status|live|monitor|stop|database]
 
-            Monitoring is opt-in and requires an elevated Administrator terminal. It records
-            estimated ETW payload bytes by process name only during explicit monitoring windows.
-            These estimates may differ from interface counters and are not billing-grade totals.
+            Use apps capabilities to inspect the local provider, permissions, and measurement scope.
+            Start a capture with apps monitor and stop it with Ctrl+C or apps stop.
+            Use apps top --format json to retrieve application IDs for apps history --id.
+            Use apps database check, backup, or restore to manage the separate application database.
             """,
         "doctor" => """
             Usage: octetledger doctor [--json]

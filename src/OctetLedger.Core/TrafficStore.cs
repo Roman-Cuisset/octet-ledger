@@ -233,27 +233,33 @@ public sealed partial class TrafficStore : IDisposable
         return fullPath;
     }
 
-    public static DatabaseRestoreResult Restore(string sourcePath, string? destinationPath = null)
+    public static DatabaseRestoreResult Restore(string sourcePath, string? destinationPath = null) =>
+        RestoreCheckedDatabase(sourcePath, destinationPath ?? AppDataPaths.DatabasePath, CheckIntegrity, "octetledger");
+
+    internal static DatabaseRestoreResult RestoreCheckedDatabase(
+        string sourcePath, string destinationPath, Func<string, DatabaseCheckResult> checkIntegrity, string filePrefix,
+        bool privateFile = false)
     {
         var source = Path.GetFullPath(sourcePath);
-        var destination = Path.GetFullPath(destinationPath ?? AppDataPaths.DatabasePath);
+        var destination = Path.GetFullPath(destinationPath);
         if (!File.Exists(source)) throw new FileNotFoundException("Restore source database was not found.", source);
         if (string.Equals(source, destination, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Restore source must differ from the active database.", nameof(sourcePath));
 
-        var sourceCheck = CheckIntegrity(source);
+        var sourceCheck = checkIntegrity(source);
         if (!sourceCheck.IsHealthy)
             throw new InvalidDataException($"Restore source failed SQLite integrity check: {string.Join("; ", sourceCheck.Messages)}");
 
         var directory = Path.GetDirectoryName(destination) ?? throw new InvalidOperationException("Restore destination directory is unavailable.");
         Directory.CreateDirectory(directory);
         var operationId = Guid.NewGuid().ToString("N");
-        var temporary = Path.Combine(directory, $"octetledger.restore.{operationId}.tmp");
+        var temporary = Path.Combine(directory, $"{filePrefix}.restore.{operationId}.tmp");
         var previous = File.Exists(destination)
-            ? Path.Combine(directory, $"octetledger.before-restore-{DateTime.Now:yyyyMMdd-HHmmss}-{operationId[..8]}.db")
+            ? Path.Combine(directory, $"{filePrefix}.before-restore-{DateTime.Now:yyyyMMdd-HHmmss}-{operationId[..8]}.db")
             : null;
         try
         {
+            if (privateFile) ApplicationTrafficHistory.CreatePrivateFile(temporary, FileMode.CreateNew);
             using (var sourceConnection = new SqliteConnection(new SqliteConnectionStringBuilder
             {
                 DataSource = source,
@@ -273,7 +279,7 @@ public sealed partial class TrafficStore : IDisposable
                 stagedConnection.Open();
                 sourceConnection.BackupDatabase(stagedConnection);
             }
-            var copiedCheck = CheckIntegrity(temporary);
+            var copiedCheck = checkIntegrity(temporary);
             if (!copiedCheck.IsHealthy)
                 throw new InvalidDataException($"Copied restore database failed SQLite integrity check: {string.Join("; ", copiedCheck.Messages)}");
 

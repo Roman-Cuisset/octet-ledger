@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using OctetLedger.Core;
@@ -80,6 +81,12 @@ internal static class DashboardCommand
             var path = context.Request.Url!.AbsolutePath;
             if (path == "/api/data")
                 Write(context, readData(), "application/json; charset=utf-8");
+            else if (path == "/api/applications")
+            {
+                var applications = ReadApplicationsAsync(context.Request).GetAwaiter().GetResult();
+                response.StatusCode = applications is null ? (int)HttpStatusCode.BadRequest : (int)HttpStatusCode.OK;
+                Write(context, applications ?? "{\"error\":\"Invalid application query\"}"u8.ToArray(), "application/json; charset=utf-8");
+            }
             else if (DashboardAssets.Files.TryGetValue(path, out var asset))
                 Write(context, asset.Bytes, asset.ContentType);
             else
@@ -106,6 +113,50 @@ internal static class DashboardCommand
         context.Response.ContentType = contentType;
         context.Response.ContentLength64 = bytes.Length;
         if (context.Request.HttpMethod != "HEAD") context.Response.OutputStream.Write(bytes);
+    }
+
+    private static async Task<byte[]?> ReadApplicationsAsync(HttpListenerRequest request)
+    {
+        var parameters = request.QueryString;
+        var period = parameters["days"] ?? "30";
+        var offset = parameters["offset"] ?? "0";
+        var sortText = parameters["sort"] ?? "total";
+        var search = parameters["search"];
+        var identity = parameters["id"];
+        if (!int.TryParse(period, NumberStyles.None, CultureInfo.InvariantCulture, out var days) || days is < 1 or > 366 ||
+            !int.TryParse(offset, NumberStyles.None, CultureInfo.InvariantCulture, out var skip) ||
+            sortText is not ("total" or "received" or "sent" or "name") ||
+            search?.Length > 256 || identity?.Length > 512) return null;
+
+        var to = DateTimeOffset.UtcNow;
+        var from = to.AddDays(-days);
+        var history = new ApplicationTrafficHistory();
+        var query = new AppTrafficQuery(from, to, 26, skip, search, Sort: Enum.Parse<AppTrafficSort>(sortText, true));
+        var applications = await history.ReadTopAsync(query);
+        var hours = identity is null ? [] : await history.ReadPeriodsAsync(query with
+        {
+            Count = 100,
+            Offset = 0,
+            Search = null,
+            ApplicationId = identity
+        });
+        var control = new ApplicationTrafficControl();
+        var active = control.IsRunning;
+        var rates = active ? await history.ReadRecentRatesAsync(100) : [];
+        var coverage = await history.ReadCoverageSummaryAsync(from, to);
+        var latest = await history.ReadCoverageAsync(DateTimeOffset.UnixEpoch, to.AddSeconds(1), 1);
+        return JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schemaVersion = 1,
+            active,
+            coverage,
+            latest = latest.Count == 0 ? null : latest[0],
+            hours,
+            rates,
+            applications = applications.Take(25),
+            hasNext = applications.Count > 25,
+            capability = ApplicationTrafficProviders.ForCurrentPlatform().GetAvailability()
+        }, ApplicationTrafficCommand.Json);
     }
 
     private static byte[] ReadData()

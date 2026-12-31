@@ -7,6 +7,12 @@ using OctetLedger.Core.Platform;
 
 namespace OctetLedger.Tests;
 
+[CollectionDefinition("Process-wide qualification state", DisableParallelization = true)]
+public sealed class ProcessWideQualificationState
+{
+}
+
+[Collection("Process-wide qualification state")]
 public sealed class V014StorageAndEngineTests
 {
     private static readonly DateTimeOffset BaseTime = new(2026, 6, 1, 10, 0, 0, TimeSpan.Zero);

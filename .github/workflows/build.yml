@@ -17,13 +17,45 @@ on:
         required: false
         type: boolean
         default: false
+      only_osx_arm64:
+        description: "Run only Apple Silicon qualification"
+        required: false
+        type: boolean
+        default: false
+      osx_arm64_runner:
+        description: "Runner image for targeted Apple Silicon qualification"
+        required: false
+        type: choice
+        options:
+          - macos-26
+          - macos-15
+          - xcode-27
+        default: macos-26
+      macos_candidate_sha:
+        description: "Exact source commit for a targeted macOS rerun"
+        required: false
+        type: string
+      only_linux_arm64:
+        description: "Run only the native Linux ARM64 job"
+        required: false
+        type: boolean
+        default: false
+      linux_arm64_browser_only:
+        description: "With only_linux_arm64, verify Chromium separately on Ubuntu 22.04"
+        required: false
+        type: boolean
+        default: false
+      linux_candidate_sha:
+        description: "Exact source commit for a targeted Linux rerun"
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   windows:
-    if: ${{ inputs.only_osx_x64 != true }}
+    if: ${{ inputs.only_osx_x64 != true && inputs.only_osx_arm64 != true && inputs.only_linux_arm64 != true }}
     runs-on: windows-latest
     steps:
       - name: Check out repository
@@ -93,6 +125,17 @@ jobs:
           $version = $project.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
           .\scripts\test-install-lifecycle.ps1 -PackagePath ".\artifacts\packages\OctetLedger-$version-win-x64.zip" -EvidencePath .\artifacts\validation\lifecycle-win-x64.json
 
+      - name: Qualify application traffic from the packaged Windows x64 executable
+        if: github.ref_name == 'qualification/0.16.0'
+        shell: pwsh
+        run: |
+          python scripts/verify-application-qualification.py artifacts/packages/OctetLedger-0.16.0-win-x64.zip win-x64 artifacts/validation/apps-win-x64.json --all-protocols
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/probe-etw-lifecycle.py artifacts/win-x64/octetledger.exe | Tee-Object artifacts/validation/etw-lifecycle-win-x64.json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/test-core-consumer.py artifacts/packages
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
       - name: Measure Windows x64 collector RSS and CPU (10s)
         shell: pwsh
         run: |
@@ -130,7 +173,7 @@ jobs:
           if-no-files-found: error
 
   arm64:
-    if: ${{ inputs.skip_arm64 != true && inputs.only_osx_x64 != true }}
+    if: ${{ inputs.skip_arm64 != true && inputs.only_osx_x64 != true && inputs.only_osx_arm64 != true && inputs.only_linux_arm64 != true }}
     runs-on: windows-11-arm
     steps:
       - name: Check out repository
@@ -187,6 +230,15 @@ jobs:
           [xml]$project = Get-Content 'src/OctetLedger.Cli/OctetLedger.Cli.csproj'
           $version = $project.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
           .\scripts\test-install-lifecycle.ps1 -PackagePath ".\artifacts\packages\OctetLedger-$version-win-arm64.zip" -EvidencePath .\artifacts\validation\lifecycle-win-arm64.json
+
+      - name: Qualify application traffic from the packaged Windows ARM64 executable
+        if: github.ref_name == 'qualification/0.16.0'
+        shell: pwsh
+        run: |
+          python scripts/verify-application-qualification.py artifacts/packages/OctetLedger-0.16.0-win-arm64.zip win-arm64 artifacts/validation/apps-win-arm64.json --all-protocols
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/probe-etw-lifecycle.py artifacts/win-arm64/octetledger.exe | Tee-Object artifacts/validation/etw-lifecycle-win-arm64.json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Measure Windows ARM64 collector RSS and CPU (10s)
         shell: pwsh
@@ -273,23 +325,17 @@ jobs:
           if-no-files-found: error
 
   linux:
-    if: ${{ inputs.only_osx_x64 != true }}
+    if: ${{ inputs.only_osx_x64 != true && inputs.only_osx_arm64 != true && inputs.linux_arm64_browser_only != true }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runtime: linux-x64
-            runner: ubuntu-latest
-            architecture: X64
-            dotnet_arch: x64
-          - runtime: linux-arm64
-            runner: ubuntu-24.04-arm
-            architecture: ARM64
-            dotnet_arch: arm64
+        include: ${{ fromJSON(inputs.only_linux_arm64 == true && '[{"runtime":"linux-arm64","runner":"ubuntu-24.04-arm","architecture":"ARM64","dotnet_arch":"arm64"}]' || '[{"runtime":"linux-x64","runner":"ubuntu-latest","architecture":"X64","dotnet_arch":"x64"},{"runtime":"linux-arm64","runner":"ubuntu-24.04-arm","architecture":"ARM64","dotnet_arch":"arm64"}]') }}
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.linux_candidate_sha || github.sha }}
 
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
@@ -312,16 +358,33 @@ jobs:
           DOTNET_CLI_UI_LANGUAGE: en-US
         run: |
           mkdir -p artifacts/validation
+          git rev-parse HEAD > "artifacts/validation/source-${{ matrix.runtime }}.txt"
           BROWSER=""
           for candidate in /usr/bin/google-chrome /usr/bin/chromium /usr/bin/chromium-browser /snap/bin/chromium; do
             if [[ -x "$candidate" ]]; then BROWSER="$candidate"; break; fi
           done
+          if [[ -z "$BROWSER" && "$GITHUB_REF_NAME" == "qualification/0.16.0" ]]; then
+            export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ol-chromium"
+            if timeout 240s npx --yes playwright@1.57.0 install --with-deps --no-shell chromium; then
+              BROWSER="$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -name chrome -print -quit)"
+            else
+              echo "::warning::Could not provision Chromium on $RUNNER_ARCH"
+            fi
+          fi
+          if [[ -n "$BROWSER" && "$GITHUB_REF_NAME" == "qualification/0.16.0" ]]; then
+            if ! timeout 30s "$BROWSER" --headless=new --disable-background-networking \
+              --user-data-dir="$RUNNER_TEMP/ol-browser-check" --dump-dom about:blank \
+              > "artifacts/validation/browser-probe-${{ matrix.runtime }}.txt" 2>&1; then
+              echo "::warning::Chromium could not start with its sandbox. Browser-only tests are not executed."
+              BROWSER=""
+            fi
+          fi
           if [[ -n "$BROWSER" ]]; then
             echo "Found browser: $BROWSER"
             OCTETLEDGER_TEST_BROWSER="$BROWSER" dotnet test --configuration Release --no-restore --results-directory artifacts/validation --logger "trx;LogFileName=release-${{ matrix.runtime }}.trx"
           else
             echo "No Chromium browser preinstalled on ${{ matrix.runner }}; running non-browser test suite (browser tests run on Windows runners)."
-            dotnet test --configuration Release --no-restore --filter "FullyQualifiedName!~DashboardChartTests&FullyQualifiedName!~DashboardCoverageTests&FullyQualifiedName!~DashboardSecurityTests" --results-directory artifacts/validation --logger "trx;LogFileName=release-${{ matrix.runtime }}.trx"
+            dotnet test --configuration Release --no-restore --filter "FullyQualifiedName!~DashboardChartTests&FullyQualifiedName!~DashboardCoverageTests&FullyQualifiedName!~DashboardSecurityTests&FullyQualifiedName!~DashboardApplicationTests" --results-directory artifacts/validation --logger "trx;LogFileName=release-${{ matrix.runtime }}.trx"
           fi
 
       - name: Publish self-contained Linux binary
@@ -335,7 +398,7 @@ jobs:
           -p:DebugType=None
           --output artifacts/${{ matrix.runtime }}
 
-      - name: Publish test-only 0.15.99 binary and run real native updater end-to-end test
+      - name: Publish test-only 0.16.99 binary and run real native updater end-to-end test
         env:
           DOTNET_CLI_UI_LANGUAGE: en-US
         run: |
@@ -343,7 +406,7 @@ jobs:
             --configuration Release \
             --runtime ${{ matrix.runtime }} \
             --self-contained true \
-            -p:Version=0.15.99 \
+            -p:Version=0.16.99 \
             -p:PublishSingleFile=true \
             -p:IncludeNativeLibrariesForSelfExtract=true \
             -p:DebugType=None \
@@ -364,8 +427,14 @@ jobs:
           echo "PKG_VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: Verify Linux native behavior and archive
+        env:
+          OCTETLEDGER_BASELINE_VERSION: ${{ github.ref_name == 'qualification/0.16.0' && '0.15.0' || '0.14.0' }}
         run: |
           bash scripts/verify-unix.sh "${{ matrix.runtime }}" "artifacts/packages/OctetLedger-${PKG_VERSION}-${{ matrix.runtime }}.tar.gz" "artifacts/validation"
+
+      - name: Qualify application traffic from the Linux archive
+        if: github.ref_name == 'qualification/0.16.0'
+        run: python3 scripts/verify-application-qualification.py "artifacts/packages/OctetLedger-0.16.0-${{ matrix.runtime }}.tar.gz" "${{ matrix.runtime }}" "artifacts/validation/apps-${{ matrix.runtime }}.json" --all-protocols
 
       - name: Retain Linux validation evidence
         if: always()
@@ -383,15 +452,56 @@ jobs:
           path: artifacts/packages/*
           if-no-files-found: error
 
+  linux-arm64-browser:
+    if: ${{ inputs.only_linux_arm64 == true && inputs.linux_arm64_browser_only == true }}
+    runs-on: ubuntu-22.04-arm
+    steps:
+      - name: Check out qualification source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.linux_candidate_sha || github.sha }}
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Verify sandbox and run browser tests
+        run: |
+          test "$RUNNER_ARCH" = ARM64
+          mkdir -p artifacts/validation
+          git rev-parse HEAD > artifacts/validation/source-linux-arm64-browser.txt
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ol-chromium"
+          timeout 240s npx --yes playwright@1.57.0 install --with-deps --no-shell chromium
+          export OCTETLEDGER_TEST_BROWSER="$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -name chrome -print -quit)"
+          test -x "$OCTETLEDGER_TEST_BROWSER"
+          timeout 30s "$OCTETLEDGER_TEST_BROWSER" --headless=new --disable-background-networking \
+            --user-data-dir="$RUNNER_TEMP/ol-browser-check" --dump-dom about:blank \
+            > artifacts/validation/browser-probe-linux-arm64-22.04.txt 2>&1
+          dotnet test --configuration Release \
+            --filter 'FullyQualifiedName~DashboardChartTests|FullyQualifiedName~DashboardCoverageTests|FullyQualifiedName~DashboardSecurityTests|FullyQualifiedName~DashboardApplicationTests' \
+            --results-directory artifacts/validation --logger 'trx;LogFileName=browser-linux-arm64.trx'
+
+      - name: Retain browser evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: browser-linux-arm64
+          path: artifacts/validation/*
+          if-no-files-found: error
+
   macos:
+    if: ${{ inputs.only_linux_arm64 != true }}
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.only_osx_x64 == true && '[{"runtime":"osx-x64","runner":"macos-15-intel","architecture":"X64","dotnet_arch":"x64"}]' || '[{"runtime":"osx-x64","runner":"macos-15-intel","architecture":"X64","dotnet_arch":"x64"},{"runtime":"osx-arm64","runner":"macos-15","architecture":"ARM64","dotnet_arch":"arm64"}]') }}
-    runs-on: ${{ matrix.runner }}
+        include: ${{ fromJSON(inputs.only_osx_arm64 == true && '[{"runtime":"osx-arm64","runner":"macos-26","architecture":"ARM64","dotnet_arch":"arm64"}]' || inputs.only_osx_x64 == true && '[{"runtime":"osx-x64","runner":"macos-15-intel","architecture":"X64","dotnet_arch":"x64"}]' || '[{"runtime":"osx-x64","runner":"macos-15-intel","architecture":"X64","dotnet_arch":"x64"},{"runtime":"osx-arm64","runner":"macos-15","architecture":"ARM64","dotnet_arch":"arm64"}]') }}
+    runs-on: ${{ inputs.only_osx_arm64 == true && inputs.osx_arm64_runner || matrix.runner }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.macos_candidate_sha || github.sha }}
 
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
@@ -400,6 +510,8 @@ jobs:
 
       - name: Verify native architecture
         run: |
+          mkdir -p artifacts/validation
+          git rev-parse HEAD > "artifacts/validation/source-${{ matrix.runtime }}.txt"
           if [[ "$RUNNER_ARCH" != "${{ matrix.architecture }}" ]]; then
             echo "Expected ${{ matrix.architecture }}, got $RUNNER_ARCH" >&2
             exit 1
@@ -429,7 +541,7 @@ jobs:
             OCTETLEDGER_TEST_BROWSER="$BROWSER" dotnet test --configuration Release --no-restore --results-directory artifacts/validation --logger "trx;LogFileName=release-${{ matrix.runtime }}.trx"
           else
             echo "No Chromium browser preinstalled on ${{ matrix.runner }}; running non-browser test suite (browser tests run on Windows runners)."
-            dotnet test --configuration Release --no-restore --filter "FullyQualifiedName!~DashboardChartTests&FullyQualifiedName!~DashboardCoverageTests&FullyQualifiedName!~DashboardSecurityTests" --results-directory artifacts/validation --logger "trx;LogFileName=release-${{ matrix.runtime }}.trx"
+            dotnet test --configuration Release --no-restore --filter "FullyQualifiedName!~DashboardChartTests&FullyQualifiedName!~DashboardCoverageTests&FullyQualifiedName!~DashboardSecurityTests&FullyQualifiedName!~DashboardApplicationTests" --results-directory artifacts/validation --logger "trx;LogFileName=release-${{ matrix.runtime }}.trx"
           fi
 
       - name: Publish self-contained macOS binary
@@ -443,7 +555,7 @@ jobs:
           -p:DebugType=None
           --output artifacts/${{ matrix.runtime }}
 
-      - name: Publish test-only 0.15.99 binary and run real native updater end-to-end test
+      - name: Publish test-only 0.16.99 binary and run real native updater end-to-end test
         env:
           DOTNET_CLI_UI_LANGUAGE: en-US
         run: |
@@ -451,7 +563,7 @@ jobs:
             --configuration Release \
             --runtime ${{ matrix.runtime }} \
             --self-contained true \
-            -p:Version=0.15.99 \
+            -p:Version=0.16.99 \
             -p:PublishSingleFile=true \
             -p:IncludeNativeLibrariesForSelfExtract=true \
             -p:DebugType=None \
@@ -472,8 +584,14 @@ jobs:
           echo "PKG_VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: Verify macOS native behavior and archive
+        env:
+          OCTETLEDGER_BASELINE_VERSION: ${{ github.ref_name == 'qualification/0.16.0' && '0.15.0' || '0.14.0' }}
         run: |
           bash scripts/verify-unix.sh "${{ matrix.runtime }}" "artifacts/packages/OctetLedger-${PKG_VERSION}-${{ matrix.runtime }}.tar.gz" "artifacts/validation"
+
+      - name: Qualify application traffic from the macOS archive
+        if: github.ref_name == 'qualification/0.16.0'
+        run: python3 scripts/verify-application-qualification.py "artifacts/packages/OctetLedger-0.16.0-${{ matrix.runtime }}.tar.gz" "${{ matrix.runtime }}" "artifacts/validation/apps-${{ matrix.runtime }}.json" --all-protocols
 
       - name: Retain macOS validation evidence
         if: always()

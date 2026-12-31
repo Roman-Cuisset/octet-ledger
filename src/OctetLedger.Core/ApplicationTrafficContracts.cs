@@ -14,7 +14,9 @@ public enum AppTrafficScope
     Unknown,
     ProcessTcpUdpPayload,
     SocketLevelEstimate,
-    InterfaceAttributed
+    InterfaceAttributed,
+    ProcessSocketCounters,
+    TcpSocketPayloadCounters
 }
 
 public enum AppTrafficPrecision
@@ -68,6 +70,62 @@ public interface IApplicationTrafficProvider
 {
     AppTrafficAvailability GetAvailability();
 }
+
+/// <summary>An opt-in source. Cancel the token to stop and drain the source.</summary>
+public interface IApplicationTrafficCaptureProvider : IApplicationTrafficProvider
+{
+    Task CaptureAsync(
+        Func<AppTrafficBatch, ValueTask> publish,
+        CancellationToken cancellationToken);
+}
+
+public static class ApplicationTrafficProviders
+{
+    public static IApplicationTrafficProvider ForCurrentPlatform()
+    {
+        if (OperatingSystem.IsWindowsVersionAtLeast(6, 2)) return new WindowsApplicationTrafficProvider();
+        if (OperatingSystem.IsLinux() && BitConverter.IsLittleEndian) return new LinuxApplicationTrafficProvider();
+        if (OperatingSystem.IsMacOS()) return new MacApplicationTrafficProvider();
+        return UnsupportedApplicationTrafficProvider.ForCurrentPlatform();
+    }
+}
+
+public enum TrafficApplicationKind
+{
+    Executable,
+    ProcessInstance,
+    System,
+    Unattributed,
+    LegacyName
+}
+
+public sealed record TrafficApplication(
+    string Id,
+    string Name,
+    TrafficApplicationKind Kind,
+    string? ExecutablePath = null);
+
+public sealed record AppTrafficBucket(
+    TrafficApplication Application,
+    DateTimeOffset HourUtc,
+    long BytesReceived,
+    long BytesSent);
+
+/// <summary>
+/// One publication from a capture. Buckets use UTC hours; coverage describes the
+/// publication interval. An empty measured publication differs from a gap.
+/// </summary>
+public sealed record AppTrafficBatch(
+    Guid CaptureId,
+    int Sequence,
+    DateTimeOffset FromUtc,
+    DateTimeOffset ToUtc,
+    AppTrafficAvailability Capability,
+    IReadOnlyList<AppTrafficBucket> Buckets,
+    long? EventsLost = null,
+    long OverflowObservations = 0,
+    string? Interruption = null,
+    bool IsFinal = false);
 
 public sealed class UnsupportedApplicationTrafficProvider : IApplicationTrafficProvider
 {

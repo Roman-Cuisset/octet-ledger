@@ -10,7 +10,7 @@
     <AssemblyName>octetledger</AssemblyName>
     <Product>OctetLedger</Product>
     <Description>Lightweight cross-platform network traffic statistics.</Description>
-    <Version>0.15.0</Version>
+    <Version>0.16.0</Version>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -20,10 +20,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="OctetLedger.Tests" />
     <EmbeddedResource Include="Dashboard\*.*" LogicalName="OctetLedger.Dashboard.%(Filename)%(Extension)" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.2.6" />
   </ItemGroup>
 
   <Target Name="EmbedCollectorLauncher" BeforeTargets="AssignTargetPaths"

@@ -71,6 +71,10 @@ octetledger doctor --json
 - **macOS**: `~/Library/Application Support/OctetLedger`
 - **Portable mode**: pass `--data-dir <path>` on any command (collector registration is disabled in portable mode).
 
+The profile contains the main `octetledger.db` (OLDG v7) and, after the first application capture write, `octetledger-apps.db` (OLAP v1). Use `octetledger database backup-profile` to take independent snapshots and keep both for a complete restore. Automatic collector backups cover the main database.
+
+Start optional application capture in a terminal with `octetledger apps monitor`. Linux samples observable TCP sockets. macOS samples process traffic through `nettop`. See [provider requirements and coverage](architecture-v0.16.0.md#native-providers).
+
 ## 5. Integrated self-updates and rollback
 
 > **Upgrading from `v0.14.0`**: `v0.14.0` predates the built-in Unix self-updater. Linux and macOS users on `v0.14.0` must perform a **one-time manual upgrade** using `install-unix.sh` from the `v0.15.0` archive (section 2 above). Your SQLite v7 history, backups, and settings are preserved automatically. Starting from `v0.15.0`, integrated updates are available natively.

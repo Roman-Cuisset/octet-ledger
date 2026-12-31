@@ -24,8 +24,9 @@ hourly, daily, monthly, budget, comparison, and dashboard views. Its shared, ver
 | Reporting | CLI, JSON, CSV, budgets, comparisons, and a local dashboard |
 | Recovery | Integrity checks, automatic backups, safe updates, and rollback |
 
-The normal collector never inspects individual connections. Optional per-application estimates are
-captured only when the user explicitly starts an elevated ETW monitoring window.
+The interface collector reads interface counters. Per-application monitoring is opt-in and runs
+in the foreground. Windows uses ETW, Linux samples observable TCP sockets, and macOS samples
+process traffic with nettop. Coverage and permissions vary by platform.
 
 ## Quick start
 
@@ -98,12 +99,13 @@ See [docs/unix-install.md](docs/unix-install.md) for complete verification, inst
 
 ### Shared Engine (`OctetLedger.Core`)
 
-`OctetLedger.Core` (MIT license) is packaged alongside each release as `OctetLedger.Core.<version>.nupkg`
-(single dependency: `Microsoft.Data.Sqlite` 10.0.16, SQLite schema v7 with compact storage and
-additive shared query APIs). Downstream applications (including GPL-3.0 projects such as Octelyo) can
-consume an exact version via a pinned Git submodule or the local `.nupkg` while keeping `LICENSE` and
-copyright notices intact. See [docs/architecture-v0.14.0.md](docs/architecture-v0.14.0.md) and
-[docs/octelyo-integration-v0.14.0.md](docs/octelyo-integration-v0.14.0.md).
+`OctetLedger.Core` is available as a .NET 10 package from GitHub Releases. Version 0.16.0 depends
+on `Microsoft.Data.Sqlite` 10.0.16 and `Microsoft.Diagnostics.Tracing.TraceEvent` 3.2.6. The shared
+engine uses separate SQLite databases for interface history (OLDG v7) and new application history
+(OLAP v1). Downstream applications can pin the source revision or consume the versioned local
+`.nupkg`. Keep the MIT license and copyright notice. See the
+[architecture reference](docs/architecture-v0.16.0.md) and
+[Octelyo integration guide](docs/octelyo-integration-v0.16.0.md).
 
 ## How to read the numbers
 
@@ -169,7 +171,11 @@ octetledger compare today yesterday
 octetledger compare this-month last-month
 octetledger dashboard
 octetledger apps top --days 30
-octetledger apps monitor --seconds 60   # Administrator terminal required
+octetledger apps capabilities --json
+octetledger apps monitor --seconds 60
+octetledger apps status --json
+octetledger apps stop
+octetledger apps top --days 7 --format csv
 
 octetledger version --verbose
 octetledger doctor [--json]              # Full non-destructive diagnostics
@@ -281,12 +287,18 @@ and written atomically so concurrent commands do not overwrite unrelated prefere
 An existing malformed settings file is reported as an error and is never silently replaced with
 default preferences by a settings mutation.
 
-Per-application tracking is opt-in. `apps monitor` uses Windows kernel ETW process, TCP/IP, and
-UDP/IP events and therefore requires an Administrator terminal. It stores hourly estimated payload
-bytes by process name only for the explicit monitoring window. Each event is counted in its own
-UTC hour, and `apps top` reads those totals. The estimates can differ from interface counters
-and are not billing-grade measurements. Normal
-interface collection does not require elevation and does not capture process activity.
+Per-application tracking is opt-in. `apps capabilities` reports the local provider, permissions,
+and measurement limits. `apps monitor` uses Windows kernel ETW, Linux TCP socket diagnostics,
+or macOS `nettop`. Windows usually needs an elevated terminal. On Linux, TCP counters are
+available for visible sockets and process ownership is limited to readable procfs file descriptors.
+macOS uses the system command with the current user's access. Sampled providers can miss very
+short connections and processes.
+
+`apps top` reads hourly volumes. Use `--format json` to obtain a stable ID and pass it to
+`apps history --id ID` for recorded hours. `apps live` shows observed recent rates, and
+`apps status` reports capture state and coverage. The local dashboard's Applications section
+offers search, ranking, capture status and hourly detail. Recorded application quantities and
+interface counters have different measurement scopes. See [the v0.16.0 architecture](docs/architecture-v0.16.0.md).
 
 ## Machine-readable output
 
@@ -342,12 +354,17 @@ Installation always requires the explicit `update install` command.
 
 ## Backup and restore
 
-`database export` creates a consistent SQLite backup; `database import` verifies and restores it:
+`database export` and automatic backups cover the interface database, including any legacy ETW
+rows stored there. Use `database backup-profile` to save both databases to a new directory.
+It creates independently consistent SQLite snapshots.
 
 ```powershell
 octetledger database export D:\Backups\octetledger.db
 octetledger database check D:\Backups\octetledger.db
 octetledger database import D:\Backups\octetledger.db
+octetledger database backup-profile D:\Backups\OctetLedger-profile
+octetledger apps database check
+octetledger apps database restore D:\Backups\OctetLedger-profile\octetledger-apps.db
 ```
 
 `database auto-backup enable` creates at most one backup per day in the data directory and keeps
@@ -360,6 +377,10 @@ If only journal files remain, import refuses to overwrite them or create a new d
 them. Do not copy the live database manually. Schema changes are transactional, versioned with SQLite
 `user_version`, and identified as OctetLedger data with SQLite `application_id`. The test suite
 covers migrations.
+
+`apps database backup` and `apps database restore` operate on application history alone.
+Restoration preserves the previous file and requires an inactive application capture in that
+profile. The app and interface databases keep independent schemas and can be restored separately.
 
 ## Build from source
 
@@ -410,16 +431,14 @@ by the user or the person installing or operating it.
 
 OctetLedger normally stores interface identifiers, interface names, byte counters, and timestamps.
 It does not record visited sites, IP addresses, or packet contents. Per-application process names
-and byte totals are stored only when the user explicitly runs the elevated `apps monitor` command.
+and byte totals are recorded only during explicit application capture. New application history
+is stored in the local `octetledger-apps.db` alongside the interface history.
 See the full [Privacy Policy](PRIVACY.md).
 
 ## Roadmap
 
-See the official [OctetLedger Roadmap (v0.13.0 to v1.0.0)](docs/ROADMAP.md) for the current
-stable release baseline (v0.14.0), active milestone (v0.15.0 native platform integration and full
-functional parity — M2 natively qualified, awaiting M3 publication), versioning policy, permanent
-priorities, and architectural constraints. See [docs/FUNCTIONAL_PARITY.md](docs/FUNCTIONAL_PARITY.md)
-for the cross-platform feature matrix.
+See the [roadmap](docs/ROADMAP.md) for release status, planned milestones, and versioning policy.
+The [functional parity matrix](docs/FUNCTIONAL_PARITY.md) tracks platform coverage and qualification.
 
 ## License
 

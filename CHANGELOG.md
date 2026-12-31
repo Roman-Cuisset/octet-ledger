@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.16.0 — Per-Application Network Monitoring
+
+The release packages were qualified natively on Windows, Linux, and macOS, each on x64 and ARM64.
+The retained results include 2,166 passes, eight Windows-only skips on Unix, and zero failures.
+See the [release notes](docs/release-notes/v0.16.0.md) for provider limits and backup instructions.
+
+- Move opt-in Windows ETW capture into Core and add partial Linux TCP socket diagnostics and macOS nettop providers.
+- Preserve application identity, separate measurement scopes, and expose coverage, event losses, missing data and capture control through shared APIs.
+- Add application history and recent rate queries, JSON/CSV export, and an Applications section in the local dashboard.
+- Store new application history in a separate SQLite file. Keep the existing interface v7 database and legacy hourly application rows readable.
+- Add independent application database checks, backup and restore, and an explicit command for both profile snapshots.
+- Recover a recorded Windows ETW session after process termination, and verify collector paths before modules have initialized.
+- Refresh application rankings and coverage in the dashboard while retaining keyboard focus and submitted filters.
+- Document [provider limits and permissions](docs/architecture-v0.16.0.md) and [Core integration for Octelyo](docs/octelyo-integration-v0.16.0.md).
+
 ## 0.15.0 (2026-12-30) — Native Platform Integration and Full Functional Parity
 
 > **Status**: Released on December 30, 2026. Qualified natively across all six platforms (`win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`) on commit `ffbc56e` (GitHub Actions run `52791246890`): **2,031 passing tests, 0 failures, 8 Windows-only skips on Unix**. See [docs/release-notes/v0.15.0.md](docs/release-notes/v0.15.0.md) for the full list of packages, SHA-256 checksums, and known limitations.

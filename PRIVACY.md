@@ -1,14 +1,15 @@
 # Privacy Policy
 
-**OctetLedger** is designed from the ground up as a private, offline-first network traffic monitor for Windows.
+**OctetLedger** is an offline-first network traffic monitor for Windows, Linux, and macOS.
 
 ## Data Collection and Storage
 
-- **Offline-only**: OctetLedger never transmits network statistics, telemetry, crash reports, or analytics to external servers. All data remains strictly on your local machine under your Windows user profile (`%LOCALAPPDATA%\OctetLedger`).
-- **No Content Inspection**: Normal monitoring records only Windows network interface counter differences (bytes received and bytes sent), timestamps, and interface identifiers. It does not inspect, capture, or log visited websites, domain names, IP addresses, ports, or packet contents.
-- **Per-Application Monitoring (Opt-in)**: Per-application byte estimates are captured solely when the user explicitly runs the elevated `apps monitor` command in an Administrator terminal. Only process names and aggregate byte counts are stored for that explicit window.
+- **Offline storage**: Network statistics and application history remain in the local data directory. OctetLedger has no telemetry, crash reporting, or analytics transfer.
+- **Interface monitoring**: The database records interface metadata, timestamps and received and sent byte counts.
+- **Application monitoring (opt-in)**: The `apps monitor` command records observed byte totals, measurement coverage and application identity in `octetledger-apps.db`. Identity can include process name and executable path. The history contains no process command lines, addresses, ports, DNS requests, visited URLs or packet contents.
+- **Local protection and backup**: On Unix, new application databases and standalone application snapshots are created with owner-only file permissions. Windows files inherit the data or backup directory's access controls. Keep both `octetledger.db` (OLDG v7) and `octetledger-apps.db` (OLAP v1, when present) when backing up or restoring a complete profile. Profile backups contain independent SQLite snapshots and remain in the chosen local directory. The interface collector's automatic backups cover the main database.
 - **Local Dashboard**: The optional web dashboard (`octetledger dashboard`) binds strictly to `127.0.0.1` (loopback) and never accepts remote network connections.
-- **Network Access**: The only outgoing network request OctetLedger ever makes is an optional check for new releases via the GitHub Releases API when update checking is enabled. You can disable this check at any time with `octetledger update disable`.
+- **Updates**: Release checks and user-requested package downloads use GitHub. These requests contain no traffic history.
 
 ## Contact and Source Code
 
