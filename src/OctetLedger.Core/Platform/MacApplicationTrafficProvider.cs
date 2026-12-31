@@ -20,74 +20,85 @@ internal sealed class MacApplicationTrafficProvider : IApplicationTrafficCapture
     {
         ArgumentNullException.ThrowIfNull(publish);
         if (cancellationToken.IsCancellationRequested) return;
+        var captureId = Guid.NewGuid();
+        var sequence = 0;
+        var pendingFrom = DateTimeOffset.UtcNow;
+        string? interruption = null;
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                pendingFrom = DateTimeOffset.UtcNow;
+                Dictionary<int, NettopRow> rows;
+                HashSet<int> ambiguous;
+                int skipped;
+                try
+                {
+                    (rows, ambiguous, skipped) = await ReadIntervalAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is IOException or TimeoutException or System.ComponentModel.Win32Exception)
+                {
+                    interruption = e.Message;
+                    break;
+                }
+
+                var to = DateTimeOffset.UtcNow;
+                var capture = new ApplicationTrafficAggregation();
+                foreach (var (pid, row) in rows)
+                {
+                    if (ambiguous.Contains(pid)) continue;
+                    var identity = pid == 0 ? null : TrafficApplicationIdentity.ReadProcess(pid);
+                    var application = pid == 0
+                        ? new TrafficApplication("macos:system", "kernel_task", TrafficApplicationKind.System)
+                        : identity?.ProcessStartTimeUtc is { } began && began <= pendingFrom
+                            ? TrafficApplicationIdentity.Resolve("macos", identity)
+                            : TrafficApplicationIdentity.Unattributed;
+                    capture.Record(to.AddTicks(-1), application, row.BytesReceived, row.BytesSent);
+                }
+                var (buckets, overflow) = capture.Drain();
+                await publish(new AppTrafficBatch(captureId, sequence++, pendingFrom, to, Capability, buckets,
+                    OverflowObservations: overflow + skipped)).ConfigureAwait(false);
+                pendingFrom = to;
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+
+        await publish(new AppTrafficBatch(captureId, sequence, pendingFrom, DateTimeOffset.UtcNow,
+            Capability with { Precision = AppTrafficPrecision.Unavailable }, [], Interruption: interruption,
+            IsFinal: true)).ConfigureAwait(false);
+        if (interruption is not null) throw new IOException(interruption);
+    }
+
+    private static async Task<(Dictionary<int, NettopRow> Rows, HashSet<int> Ambiguous, int Skipped)> ReadIntervalAsync(
+        CancellationToken cancellationToken)
+    {
         var start = new ProcessStartInfo(Nettop)
         {
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
-        foreach (var argument in new[] { "-P", "-n", "-x", "-d", "-L", "0", "-s", "2", "-J", "bytes_in,bytes_out" })
+        // Bounded runs flush stdout when nettop is attached to a pipe. A continuous run can buffer
+        // several frames under light traffic, which makes its apparent timing unreliable.
+        foreach (var argument in new[] { "-P", "-n", "-x", "-d", "-L", "2", "-s", "2", "-J", "bytes_in,bytes_out" })
             start.ArgumentList.Add(argument);
         start.Environment["LC_ALL"] = "C";
 
         using var process = Process.Start(start) ?? throw new IOException("Could not start the system nettop command.");
         var stderr = process.StandardError.BaseStream.CopyToAsync(Stream.Null, CancellationToken.None);
-        var captureId = Guid.NewGuid();
-        var sequence = 0;
-        var captureStarted = DateTimeOffset.UtcNow;
-        var from = captureStarted;
-        var to = from;
         var headers = 0;
-        string? interruption = null;
         var rows = new Dictionary<int, NettopRow>();
         var ambiguous = new HashSet<int>();
         var skipped = 0;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(12));
         try
         {
-            while (!cancellationToken.IsCancellationRequested)
+            while (await process.StandardOutput.ReadLineAsync(timeout.Token).ConfigureAwait(false) is { } line)
             {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                timeout.CancelAfter(TimeSpan.FromSeconds(10));
-                string? line;
-                try { line = await process.StandardOutput.ReadLineAsync(timeout.Token).ConfigureAwait(false); }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                {
-                    interruption = "nettop stopped producing results.";
-                    break;
-                }
-                if (line is null)
-                {
-                    interruption = "nettop ended unexpectedly or was denied access.";
-                    break;
-                }
-
                 if (IsHeader(line))
                 {
-                    if (headers >= 2)
-                    {
-                        var capture = new ApplicationTrafficAggregation();
-                        foreach (var (pid, row) in rows)
-                        {
-                            if (ambiguous.Contains(pid)) continue;
-                            var identity = pid == 0 ? null : TrafficApplicationIdentity.ReadProcess(pid);
-                            var application = pid == 0
-                                ? new TrafficApplication("macos:system", "kernel_task", TrafficApplicationKind.System)
-                                : identity?.ProcessStartTimeUtc is { } began && began <= from
-                                    ? TrafficApplicationIdentity.Resolve("macos", identity)
-                                    : TrafficApplicationIdentity.Unattributed;
-                            capture.Record(to.AddTicks(-1), application, row.BytesReceived, row.BytesSent);
-                        }
-                        var (buckets, overflow) = capture.Drain();
-                        await publish(new AppTrafficBatch(captureId, sequence++, from, to, Capability, buckets,
-                            OverflowObservations: overflow + skipped)).ConfigureAwait(false);
-                    }
-                    // In delta mode the first frame contains cumulative counters.
-                    rows.Clear();
-                    ambiguous.Clear();
-                    skipped = 0;
                     headers++;
-                    from = to;
-                    to = DateTimeOffset.UtcNow;
                     continue;
                 }
                 if (headers < 2 || string.IsNullOrWhiteSpace(line)) continue;
@@ -102,8 +113,19 @@ internal sealed class MacApplicationTrafficProvider : IApplicationTrafficCapture
                     skipped++;
                 }
             }
+            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+            if (process.ExitCode != 0)
+                throw new IOException($"nettop exited with status {process.ExitCode}. Check access to the system process counters.");
+            if (headers != 2)
+                throw new IOException($"nettop returned {headers} recognizable frames; a baseline and one delta frame are required.");
+            if (rows.Count == 0 && skipped != 0)
+                throw new IOException("nettop returned no readable process counters for its delta frame.");
+            return (rows, ambiguous, skipped);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException("The bounded nettop run did not finish.");
+        }
         finally
         {
             try { if (!process.HasExited) process.Kill(); }
@@ -112,10 +134,6 @@ internal sealed class MacApplicationTrafficProvider : IApplicationTrafficCapture
             await stderr.ConfigureAwait(false);
         }
 
-        await publish(new AppTrafficBatch(captureId, sequence, sequence == 0 ? captureStarted : to, DateTimeOffset.UtcNow,
-            Capability with { Precision = AppTrafficPrecision.Unavailable }, [],
-            Interruption: interruption ?? "Capture ended between complete nettop samples.", IsFinal: true)).ConfigureAwait(false);
-        if (interruption is not null) throw new IOException(interruption);
     }
 
     internal static bool IsHeader(string line) =>

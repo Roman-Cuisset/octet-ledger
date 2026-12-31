@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/app-traffic-m1.yml'
       - 'scripts/probe-app-traffic.py'
+      - 'src/OctetLedger.Core/Platform/MacApplicationTrafficProvider.cs'
   workflow_dispatch:
 
 permissions:

@@ -87,8 +87,7 @@ internal sealed class LinuxApplicationTrafficProvider : IApplicationTrafficCaptu
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
 
         await publish(new AppTrafficBatch(captureId, sequence, from, DateTimeOffset.UtcNow,
-            Capability with { Precision = AppTrafficPrecision.Unavailable }, [],
-            Interruption: "Capture ended between samples.", IsFinal: true)).ConfigureAwait(false);
+            Capability with { Precision = AppTrafficPrecision.Unavailable }, [], IsFinal: true)).ConfigureAwait(false);
     }
 
     internal static void RecordDeltas(Dictionary<ulong, LinuxSocketCounter> previous, Dictionary<ulong, LinuxSocketCounter> current,

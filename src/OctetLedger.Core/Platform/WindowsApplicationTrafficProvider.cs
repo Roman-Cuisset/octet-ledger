@@ -18,7 +18,7 @@ internal sealed class WindowsApplicationTrafficProvider : IApplicationTrafficCap
         ArgumentNullException.ThrowIfNull(publish);
         if (cancellationToken.IsCancellationRequested) return;
         var captureId = Guid.NewGuid();
-        using var session = new TraceEventSession($"OctetLedger-Applications-{captureId:N}", TraceEventSessionOptions.NoRestartOnCreate)
+        using var session = new TraceEventSession($"OctetLedger-Applications-{Environment.ProcessId}-{captureId:N}", TraceEventSessionOptions.NoRestartOnCreate)
         {
             StopOnDispose = true
         };

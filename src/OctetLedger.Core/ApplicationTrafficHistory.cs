@@ -168,7 +168,7 @@ public sealed class ApplicationTrafficHistory
             using var command = Command(connection, """
                 SELECT COUNT(*) FILTER (WHERE precision <> 0),
                     COUNT(*) FILTER (WHERE precision = 0),
-                    COUNT(*) FILTER (WHERE interruption IS NOT NULL AND final = 0),
+                    COUNT(*) FILTER (WHERE interruption IS NOT NULL),
                     SUM(lost), COALESCE(SUM(overflow), 0)
                 FROM capture_batch WHERE end_ms > $start AND start_ms < $end;
                 """);
