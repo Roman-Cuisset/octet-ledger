@@ -94,11 +94,15 @@ internal static class ApplicationTrafficCommand
             var includesApplications = File.Exists(AppDataPaths.ApplicationTrafficDatabasePath);
             if (includesApplications)
                 new ApplicationTrafficHistory().Backup(Path.Combine(temporary, Path.GetFileName(AppDataPaths.ApplicationTrafficDatabasePath)));
+            var includesBudgets = File.Exists(AppDataPaths.BudgetConfigurationPath);
+            if (includesBudgets)
+                new NetworkBudgetStore().Backup(Path.Combine(temporary, Path.GetFileName(AppDataPaths.BudgetConfigurationPath)));
             Directory.Move(temporary, target);
             Console.WriteLine($"Database snapshots: {target}");
             Console.WriteLine(includesApplications
                 ? "Interface and application databases were backed up separately."
                 : "Interface database backed up. Application history had not been created.");
+            if (includesBudgets) Console.WriteLine("Local budget definitions and alert state were backed up.");
             return 0;
         }
         finally

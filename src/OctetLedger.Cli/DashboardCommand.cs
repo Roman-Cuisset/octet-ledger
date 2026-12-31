@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text.Json;
 using OctetLedger.Core;
 
@@ -26,21 +27,23 @@ internal static class DashboardCommand
         using var cancellation = new CancellationTokenSource();
         ConsoleCancelEventHandler cancel = (_, eventArgs) => { eventArgs.Cancel = true; cancellation.Cancel(); };
         Console.CancelKeyPress += cancel;
-        Console.WriteLine($"OctetLedger dashboard: {url}");
+        var budgetKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+        var analysisUrl = new Uri(address, "analysis#access=" + budgetKey).AbsoluteUri;
+        Console.WriteLine($"OctetLedger dashboard: {analysisUrl}");
         Console.WriteLine("Press Ctrl+C to stop.");
         if (!CommandLineArguments.HasFlag(arguments, "--no-open"))
         {
             try
             {
                 if (OperatingSystem.IsWindows())
-                    Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
+                    Process.Start(new ProcessStartInfo(analysisUrl) { UseShellExecute = true })?.Dispose();
                 else if (OperatingSystem.IsMacOS())
-                    Process.Start(new ProcessStartInfo("open", url) { UseShellExecute = false })?.Dispose();
+                    Process.Start(new ProcessStartInfo("open", analysisUrl) { UseShellExecute = false })?.Dispose();
                 else if (OperatingSystem.IsLinux())
                 {
                     if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DISPLAY")) ||
                         !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")))
-                        Process.Start(new ProcessStartInfo("xdg-open", url) { UseShellExecute = false })?.Dispose();
+                        Process.Start(new ProcessStartInfo("xdg-open", analysisUrl) { UseShellExecute = false })?.Dispose();
                     else
                         Console.Error.WriteLine($"No graphical display detected. Open {url} manually or pass --no-open.");
                 }
@@ -55,7 +58,7 @@ internal static class DashboardCommand
             while (!cancellation.IsCancellationRequested)
             {
                 var context = await listener.GetContextAsync().WaitAsync(cancellation.Token);
-                _ = Task.Run(() => Respond(context, address, ReadData), CancellationToken.None);
+                _ = Task.Run(() => Respond(context, address, ReadData, budgetKey), CancellationToken.None);
             }
         }
         catch (OperationCanceledException) { }
@@ -63,7 +66,7 @@ internal static class DashboardCommand
         return 0;
     }
 
-    internal static void Respond(HttpListenerContext context, Uri address, Func<byte[]> readData)
+    internal static void Respond(HttpListenerContext context, Uri address, Func<byte[]> readData, string? budgetKey = null)
     {
         try
         {
@@ -73,13 +76,24 @@ internal static class DashboardCommand
             if (status != HttpStatusCode.OK)
             {
                 response.StatusCode = (int)status;
-                if (status == HttpStatusCode.MethodNotAllowed) response.Headers["Allow"] = "GET, HEAD";
+                if (status == HttpStatusCode.MethodNotAllowed) response.Headers["Allow"] =
+                    context.Request.Url?.AbsolutePath == "/api/budget-action" ? "POST" : "GET, HEAD";
                 Write(context, "Request rejected"u8.ToArray(), "text/plain; charset=utf-8");
                 return;
             }
 
             var path = context.Request.Url!.AbsolutePath;
-            if (path == "/api/data")
+            if (path == "/api/budget-action" && context.Request.HttpMethod == "POST" &&
+                !DashboardHttp.HasBudgetKey(context.Request, budgetKey))
+            {
+                response.StatusCode = (int)HttpStatusCode.Forbidden;
+                Write(context, "{\"error\":\"Open the dashboard URL printed by OctetLedger to change budgets.\"}"u8.ToArray(),
+                    "application/json; charset=utf-8");
+                return;
+            }
+            if (DashboardAnalytics.Handles(path))
+                DashboardAnalytics.RespondAsync(context, path).GetAwaiter().GetResult();
+            else if (path == "/api/data")
                 Write(context, readData(), "application/json; charset=utf-8");
             else if (path == "/api/applications")
             {

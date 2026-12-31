@@ -54,8 +54,9 @@ try
         "collector" => ManageCollector(rest),
         "database" or "db" => ManageDatabase(rest),
         "update" => await UpdateCommand.RunAsync(rest, GetCurrentVersion()),
-        "budget" => BudgetCommand.Run(rest),
-        "compare" => ComparisonCommand.Run(rest),
+        "budget" when rest.Length == 0 || rest[0].ToLowerInvariant() is "status" or "set" or "remove" => BudgetCommand.Run(rest),
+        "compare" when rest.Length == 2 && rest.All(argument => !argument.StartsWith('-')) => ComparisonCommand.Run(rest),
+        "stats" or "compare" or "forecast" or "budget" or "alerts" or "report" => await AnalyticsCommand.RunAsync(command, rest),
         "dashboard" => await DashboardCommand.RunAsync(rest),
         "apps" => await ApplicationTrafficCommand.RunAsync(rest),
         "status" => rest.Length == 0 ? ShowStatus() : UnexpectedArguments("status"),
@@ -691,7 +692,8 @@ static int ShowHelp(string[] arguments)
             See past usage (OctetLedger recorded history):
               octetledger today                 Today's recorded traffic
               octetledger daily --days 30       Last 30 days
-              octetledger dashboard             Local 30-day web dashboard
+              octetledger dashboard             Local web dashboard
+              octetledger stats --period month  Consumption, distribution and coverage
 
             Check that collection works:
               octetledger status                Data source, collector health, interfaces
@@ -704,7 +706,7 @@ static int ShowHelp(string[] arguments)
               The first collection creates a baseline; traffic appears after the next sample.
 
             More commands:
-              total, hourly, weekly, monthly, top, budget, compare
+              total, hourly, weekly, monthly, top, budget, compare, forecast, alerts, report
               interfaces, interface, collector, database, update, apps, diagnostics
               Run 'octetledger help <command>' for details.
 
@@ -754,7 +756,7 @@ static int ShowHelp(string[] arguments)
 
               check [path]               Validate SQLite integrity and OctetLedger schema
               export [path]              Back up the interface database and legacy application rows
-              backup-profile <directory> Back up both databases as separate SQLite snapshots
+              backup-profile <directory> Back up both databases and local budget configuration
               import <path>              Validate and atomically restore a backup
               retention [days]           Archive old minutes into daily totals
               vacuum                     Reclaim unused SQLite space
@@ -768,16 +770,11 @@ static int ShowHelp(string[] arguments)
             installations (e.g., Homebrew, system packages) are never overwritten.
             Automatic checks only print an availability notice.
             """,
-        "budget" => """
-            Usage: octetledger budget [status|set <size>|remove]
-
-            Examples: octetledger budget set 500GB
-                      octetledger compare this-month last-month
-            """,
+        "stats" or "compare" or "forecast" or "budget" or "alerts" or "report" => AnalyticsCommand.Help,
         "dashboard" => """
             Usage: octetledger dashboard [--port N] [--no-open]
 
-            Serves a read-only dashboard on 127.0.0.1 only. It is not exposed to the network.
+            Serves the local dashboard and budget editor on 127.0.0.1 only.
             """,
         "apps" => """
             Usage: octetledger apps [top|history|capabilities|status|live|monitor|stop|database]
@@ -836,7 +833,7 @@ static int ShowHelp(string[] arguments)
 
 static Version GetCurrentVersion()
 {
-    var value = Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0];
+    var value = Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+', '-')[0];
     return Version.TryParse(value, out var version) ? version : new Version(0, 0);
 }
 
