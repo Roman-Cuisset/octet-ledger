@@ -245,22 +245,29 @@ HOME="$FAKE_HOME" XDG_DATA_HOME="$FAKE_HOME/.local/share" bash "$UNINSTALL_SH" -
 test ! -d "$FAKE_DATA"
 echo "INSTALL_UNINSTALL_SCRIPTS=OK"
 
-echo "=== MIGRATION v0.14.0 -> candidate (via install-unix.sh) ==="
+BASELINE_VERSION="${OCTETLEDGER_BASELINE_VERSION:-0.14.0}"
+echo "=== MIGRATION v$BASELINE_VERSION -> candidate (via install-unix.sh) ==="
 MIG_STATUS="skipped"
-V14_ARCHIVE="$WORK/OctetLedger-0.14.0-$RUNTIME.tar.gz"
-V14_SUM="$V14_ARCHIVE.sha256"
-V14_URL="https://github.com/Roman-Cuisset/octet-ledger/releases/download/v0.14.0/OctetLedger-0.14.0-$RUNTIME.tar.gz"
-if curl -fsSL --max-time 30 "$V14_URL" -o "$V14_ARCHIVE" && curl -fsSL --max-time 15 "$V14_URL.sha256" -o "$V14_SUM"; then
+BASELINE_DIR="$WORK"
+if [[ "$BASELINE_VERSION" == "0.15.0" ]]; then
+    BASELINE_DIR="$PWD/artifacts/stable-release"
+    mkdir -p "$BASELINE_DIR"
+fi
+BASELINE_ARCHIVE="$BASELINE_DIR/OctetLedger-$BASELINE_VERSION-$RUNTIME.tar.gz"
+BASELINE_SUM="$BASELINE_ARCHIVE.sha256"
+BASELINE_URL="https://github.com/Roman-Cuisset/octet-ledger/releases/download/v$BASELINE_VERSION/OctetLedger-$BASELINE_VERSION-$RUNTIME.tar.gz"
+if curl -fsSL --max-time 60 "$BASELINE_URL" -o "$BASELINE_ARCHIVE" &&
+   curl -fsSL --max-time 20 "$BASELINE_URL.sha256" -o "$BASELINE_SUM"; then
     if command -v sha256sum >/dev/null 2>&1; then
-        (cd "$WORK" && sha256sum -c "$(basename "$V14_SUM")")
+        (cd "$BASELINE_DIR" && sha256sum -c "$(basename "$BASELINE_SUM")")
     else
-        (cd "$WORK" && shasum -a 256 -c "$(basename "$V14_SUM")")
+        (cd "$BASELINE_DIR" && shasum -a 256 -c "$(basename "$BASELINE_SUM")")
     fi
-    MIG_EXTRACT="$WORK/v14-extract"
+    MIG_EXTRACT="$WORK/baseline-extract"
     MIG_PREFIX="$WORK/migrate bin"
     MIG_DATA="$WORK/migrate-data"
     mkdir -p "$MIG_EXTRACT" "$MIG_DATA"
-    tar -xzf "$V14_ARCHIVE" -C "$MIG_EXTRACT"
+    tar -xzf "$BASELINE_ARCHIVE" -C "$MIG_EXTRACT"
     V14_BIN="$(find "$MIG_EXTRACT" -maxdepth 2 -type f -name octetledger | head -n 1)"
     mkdir -p "$MIG_PREFIX"
     cp "$V14_BIN" "$MIG_PREFIX/octetledger"
@@ -269,10 +276,10 @@ if curl -fsSL --max-time 30 "$V14_URL" -o "$V14_ARCHIVE" && curl -fsSL --max-tim
     sleep 1
     "$MIG_PREFIX/octetledger" collect --data-dir "$MIG_DATA"
     "$MIG_PREFIX/octetledger" total --all --json --data-dir "$MIG_DATA" > "$EVIDENCE_DIR/mig-before-$RUNTIME.json"
-    # Upgrade v0.14.0 to the candidate using install-unix.sh.
+    # Upgrade the official baseline to the candidate using install-unix.sh.
     bash "$INSTALL_SH" --prefix "$MIG_PREFIX" --source "$BIN" --no-collector --yes | tee "$EVIDENCE_DIR/mig-install-$RUNTIME.txt"
     test "$("$MIG_PREFIX/octetledger" --version)" = "$("$BIN" --version)"
-    "$MIG_PREFIX/octetledger.rollback" --version | grep -q "0.14.0"
+    test "$("$MIG_PREFIX/octetledger.rollback" --version)" = "OctetLedger $BASELINE_VERSION"
     "$MIG_PREFIX/octetledger" db check --data-dir "$MIG_DATA" | tee "$EVIDENCE_DIR/mig-db-check-$RUNTIME.txt"
     "$MIG_PREFIX/octetledger" total --all --json --data-dir "$MIG_DATA" > "$EVIDENCE_DIR/mig-after-$RUNTIME.json"
     if command -v python3 >/dev/null 2>&1; then
@@ -293,7 +300,8 @@ PY
     fi
     MIG_STATUS="passed"
 fi
-echo "MIGRATION_V14_TO_V15=$MIG_STATUS" | tee "$EVIDENCE_DIR/migration-status-$RUNTIME.txt"
+echo "MIGRATION_FROM_$BASELINE_VERSION=$MIG_STATUS" | tee "$EVIDENCE_DIR/migration-status-$RUNTIME.txt"
+if [[ "$BASELINE_VERSION" == "0.15.0" ]]; then test "$MIG_STATUS" = "passed"; fi
 
 echo "=== DASHBOARD HTTP CHECK (headless-safe) ==="
 env -u DISPLAY -u WAYLAND_DISPLAY "$BIN" dashboard --no-open --port 18765 --data-dir "$DATA_DIR" >"$EVIDENCE_DIR/dashboard-$RUNTIME.log" 2>&1 &
