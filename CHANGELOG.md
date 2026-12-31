@@ -1,11 +1,14 @@
 # Changelog
 
-## 0.16.0 — Application traffic (M1 development)
+## 0.16.0 — Application traffic (release candidate)
 
 - Move opt-in Windows ETW capture into Core and add partial Linux TCP socket diagnostics and macOS nettop providers.
 - Preserve application identity, separate measurement scopes, and expose coverage, event losses, missing data and capture control through shared APIs.
 - Add application history and recent rate queries, JSON/CSV export, and an Applications section in the local dashboard.
 - Store new application history in a separate SQLite file. Keep the existing interface v7 database and legacy hourly application rows readable.
+- Add independent application database checks, backup and restore, and an explicit command for both profile snapshots.
+- Recover a recorded Windows ETW session after process termination, and verify collector paths before modules have initialized.
+- Refresh application rankings and coverage in the dashboard while retaining keyboard focus and submitted filters.
 - Document [provider limits and permissions](docs/architecture-v0.16.0.md) and [Core integration for Octelyo](docs/octelyo-integration-v0.16.0.md).
 
 ## 0.15.0 (2026-12-30) — Native Platform Integration and Full Functional Parity

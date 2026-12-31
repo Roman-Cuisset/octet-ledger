@@ -30,7 +30,7 @@ if (provider is IApplicationTrafficCaptureProvider capture && availability.IsAva
 
 The legacy database argument is optional when the caller intentionally uses Core's default interface history. With a custom Octelyo data root, pass the full path to Octelyo's compatible v7 legacy database, or a non-existing path in that root if there is no compatible legacy table. The sidecar opens lazily. If Octelyo intentionally keeps its own ETW collector, do not run both collectors into the same history.
 
-Report actual start failures in the UI. Stop capture with cancellation or `RequestStop()` and await completion before closing the host. Keep regular interface polling on its existing schedule. Assign Core's callback to a worker context and dispatch UI updates through Octelyo's normal UI thread mechanism.
+Report actual start failures in the UI. Stop capture with cancellation or `RequestStop()` and await completion before closing the host. Keep regular interface polling on its existing schedule. Assign Core's callback to a worker context and dispatch UI updates through Octelyo's normal UI thread mechanism. On Windows, use the same `ApplicationTrafficControl` data directory across restarts so Core can validate and recover its recorded ETW session.
 
 ## Read or export recorded data
 
@@ -52,4 +52,4 @@ Use the returned properties for structured export or GUI view models. Applicatio
 
 ## Existing history and rollback
 
-The public v0.15.0 contracts and name-based `ApplicationTrafficStore` remain available. That store reads and writes legacy name-only data. The new history API reads legacy and current records as distinct scopes and handles storage internally. Keep the sidecar and interface database together when archiving a profile. Use `Backup` for the application sidecar and Core's existing backup API for v7. Core v0.15.0 can reopen v7 after rollback. It has no sidecar reader.
+The public v0.15.0 contracts and name-based `ApplicationTrafficStore` remain available. That store reads and writes legacy name-only data. The new history API reads legacy and current records as distinct scopes and handles storage internally. Keep both independent SQLite snapshots when archiving a profile. `ApplicationTrafficHistory.Backup`, `CheckIntegrity`, and `Restore` manage OLAP. Stop capture before restore and retain the previous file. Use Core's existing storage API for v7. After rollback, Core v0.15.0 continues to read v7 and preserves the OLAP file for a later upgrade.

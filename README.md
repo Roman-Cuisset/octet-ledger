@@ -24,8 +24,8 @@ hourly, daily, monthly, budget, comparison, and dashboard views. Its shared, ver
 | Reporting | CLI, JSON, CSV, budgets, comparisons, and a local dashboard |
 | Recovery | Integrity checks, automatic backups, safe updates, and rollback |
 
-The normal collector never inspects individual connections. Optional per-application estimates are
-captured only when the user explicitly starts an elevated ETW monitoring window.
+The normal collector reads interface counters. Application measurements run during an explicitly
+started capture and use Windows ETW, Linux TCP socket counters, or macOS nettop.
 
 ## Quick start
 
@@ -352,12 +352,17 @@ Installation always requires the explicit `update install` command.
 
 ## Backup and restore
 
-`database export` creates a consistent SQLite backup; `database import` verifies and restores it:
+`database export` and automatic backups cover the interface database, including any legacy ETW
+rows stored there. Use `database backup-profile` to save both databases to a new directory.
+It creates independently consistent SQLite snapshots.
 
 ```powershell
 octetledger database export D:\Backups\octetledger.db
 octetledger database check D:\Backups\octetledger.db
 octetledger database import D:\Backups\octetledger.db
+octetledger database backup-profile D:\Backups\OctetLedger-profile
+octetledger apps database check
+octetledger apps database restore D:\Backups\OctetLedger-profile\octetledger-apps.db
 ```
 
 `database auto-backup enable` creates at most one backup per day in the data directory and keeps
@@ -370,6 +375,10 @@ If only journal files remain, import refuses to overwrite them or create a new d
 them. Do not copy the live database manually. Schema changes are transactional, versioned with SQLite
 `user_version`, and identified as OctetLedger data with SQLite `application_id`. The test suite
 covers migrations.
+
+`apps database backup` and `apps database restore` operate on application history alone.
+Restoration preserves the previous file and requires an inactive application capture in that
+profile. The app and interface databases keep independent schemas and can be restored separately.
 
 ## Build from source
 
