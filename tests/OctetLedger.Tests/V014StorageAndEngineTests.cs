@@ -8,7 +8,7 @@ using OctetLedger.Core.Platform;
 namespace OctetLedger.Tests;
 
 [CollectionDefinition("Process-wide qualification state", DisableParallelization = true)]
-public sealed class QualificationStateCollection
+public sealed class ProcessWideQualificationState
 {
 }
 
