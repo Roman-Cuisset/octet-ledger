@@ -1,158 +1,224 @@
-using System.Collections.Concurrent;
-using System.Diagnostics;
-using Microsoft.Diagnostics.Tracing.Parsers;
-using Microsoft.Diagnostics.Tracing.Session;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using OctetLedger.Core;
+using static OctetLedger.Cli.CommandLineArguments;
 
 namespace OctetLedger.Cli;
 
 internal static class ApplicationTrafficCommand
 {
+    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+    };
+
     public static async Task<int> RunAsync(string[] arguments)
     {
         var action = arguments.FirstOrDefault()?.ToLowerInvariant() ?? "top";
+        var options = arguments.Skip(1).ToArray();
         try
         {
             return action switch
             {
-                "top" => ShowTop(arguments.Skip(1).ToArray()),
-                "monitor" => await MonitorAsync(arguments.Skip(1).ToArray()),
+                "top" or "history" => await ShowHistoryAsync(options, action == "history"),
+                "monitor" => await MonitorAsync(options),
+                "capabilities" or "status" or "live" => await ShowStateAsync(options, action),
+                "stop" => Stop(options),
                 _ => Usage()
             };
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or
                                           InvalidOperationException or System.ComponentModel.Win32Exception or
-                                          Microsoft.Data.Sqlite.SqliteException)
+                                          System.Runtime.InteropServices.COMException or Microsoft.Data.Sqlite.SqliteException)
         {
             Console.Error.WriteLine($"Application traffic failed: {exception.Message}");
             return 1;
         }
     }
 
-    private static int ShowTop(string[] arguments)
+    private static async Task<int> ShowHistoryAsync(string[] arguments, bool periods)
     {
-        if (!CommandLineArguments.ValidateOptions(arguments, [], ["--days", "--count"])) return 2;
-        var days = CommandLineArguments.ReadPositiveInteger(arguments, "--days", 30, 1, 3660);
-        var count = CommandLineArguments.ReadPositiveInteger(arguments, "--count", 20, 1, 100);
-        if (days is null || count is null) return 2;
-        var rows = ApplicationTrafficStore.ReadTop(DateTimeOffset.UtcNow.AddDays(-days.Value), count.Value);
-        Console.WriteLine($"{"Application",-32} {"Download",12} {"Upload",12} {"Total",12}");
-        Console.WriteLine(new string('-', 72));
-        foreach (var row in rows)
-            Console.WriteLine($"{Trim(row.ProcessName, 32),-32} {ByteFormatter.Format(row.BytesReceived),12} {ByteFormatter.Format(row.BytesSent),12} {ByteFormatter.Format(row.TotalBytes),12}");
-        if (rows.Count == 0) Console.WriteLine("No application traffic recorded. Run an elevated 'octetledger apps monitor'.");
-        else Console.WriteLine("\nEstimated ETW payload bytes captured during explicit monitoring windows; totals may differ from interface counters.");
+        if (!ValidateOptions(arguments, [], ["--days", "--count", "--offset", "--sort", "--search", "--id", "--format"])) return 2;
+        var days = ReadPositiveInteger(arguments, "--days", 30, 1, 3660);
+        var count = ReadPositiveInteger(arguments, "--count", periods ? 100 : 20, 1, periods ? 500 : 100);
+        var offset = ReadPositiveInteger(arguments, "--offset", 0, 0, int.MaxValue);
+        var sortText = ReadOption(arguments, "--sort") ?? "total";
+        var format = ReadOption(arguments, "--format")?.ToLowerInvariant() ?? "text";
+        var name = ReadOption(arguments, "--search");
+        var id = ReadOption(arguments, "--id");
+        if (days is null || count is null || offset is null) return 2;
+        if (sortText.ToLowerInvariant() is not ("total" or "received" or "sent" or "name") ||
+            format is not ("text" or "csv" or "json") || name?.Length > 256 || id?.Length > 512 ||
+            (periods && string.IsNullOrWhiteSpace(id))) return Usage();
+        var to = DateTimeOffset.UtcNow;
+        var query = new AppTrafficQuery(to.AddDays(-days.Value), to, count.Value, offset.Value, name, id,
+            Enum.Parse<AppTrafficSort>(sortText, true));
+        var history = new ApplicationTrafficHistory();
+        if (periods)
+        {
+            var hours = await history.ReadPeriodsAsync(query);
+            if (format == "json") WriteJson(new { schemaVersion = 1, query, hours });
+            else if (format == "csv")
+            {
+                Console.WriteLine("hour_utc,mechanism,scope,bytes_received,bytes_sent");
+                foreach (var row in hours)
+                    Console.WriteLine(FormattableString.Invariant($"{row.HourUtc:O},{Csv(row.Mechanism)},{row.Scope},{row.BytesReceived},{row.BytesSent}"));
+            }
+            else
+            {
+                Console.WriteLine("UTC hour              Download       Upload  Source");
+                foreach (var row in hours)
+                    Console.WriteLine($"{row.HourUtc:yyyy-MM-dd HH:mm}  {ByteFormatter.Format(row.BytesReceived),11}  {ByteFormatter.Format(row.BytesSent),11}  {row.Mechanism}");
+                if (hours.Count == 0) Console.WriteLine("No application traffic recorded for this selection.");
+            }
+            return 0;
+        }
+
+        var rows = await history.ReadTopAsync(query);
+        if (format == "json") WriteJson(new { schemaVersion = 1, query, applications = rows });
+        else if (format == "csv")
+        {
+            Console.WriteLine("application_id,application,kind,mechanism,scope,bytes_received,bytes_sent,last_hour_utc");
+            foreach (var row in rows)
+                Console.WriteLine(FormattableString.Invariant($"{Csv(row.Application.Id)},{Csv(row.Application.Name)},{row.Application.Kind},{Csv(row.Mechanism)},{row.Scope},{row.BytesReceived},{row.BytesSent},{row.LastHourUtc:O}"));
+        }
+        else
+        {
+            Console.WriteLine($"{"Application",-32} {"Download",12} {"Upload",12} {"Total",12}");
+            Console.WriteLine(new string('-', 72));
+            foreach (var row in rows)
+                Console.WriteLine($"{Trim(row.Application.Name, 32),-32} {ByteFormatter.Format(row.BytesReceived),12} {ByteFormatter.Format(row.BytesSent),12} {ByteFormatter.Format(row.BytesReceived + row.BytesSent),12}");
+            if (rows.Count == 0) Console.WriteLine("No application traffic recorded. See 'octetledger apps capabilities'.");
+            else Console.WriteLine("\nObserved application traffic from explicit captures. Measurement scopes may differ from interface counters.");
+        }
+        return 0;
+    }
+
+    private static async Task<int> ShowStateAsync(string[] arguments, string action)
+    {
+        if (!ValidateOptions(arguments, ["--json"], [])) return 2;
+        var json = HasFlag(arguments, "--json");
+        if (action == "capabilities")
+        {
+            var capability = ApplicationTrafficProviders.ForCurrentPlatform().GetAvailability();
+            if (json) WriteJson(new { schemaVersion = 1, capability });
+            else
+            {
+                Console.WriteLine($"{capability.PlatformMechanism}: {capability.State} ({capability.Precision})");
+                Console.WriteLine(capability.RequiredPrivileges);
+                Console.WriteLine(capability.Limitations);
+            }
+            return 0;
+        }
+        var history = new ApplicationTrafficHistory();
+        var running = new ApplicationTrafficControl().IsRunning;
+        if (action == "live")
+        {
+            var rates = await history.ReadRecentRatesAsync();
+            if (json) WriteJson(new { schemaVersion = 1, running, rates });
+            else
+            {
+                foreach (var row in rates)
+                    Console.WriteLine($"{row.Application.Name,-32} {ByteFormatter.Format((long)row.ObservedBytesReceivedPerSecond),12}/s down {ByteFormatter.Format((long)row.ObservedBytesSentPerSecond),12}/s up");
+                if (rates.Count == 0) Console.WriteLine("Recent application rates unavailable.");
+            }
+            return 0;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var windows = await history.ReadCoverageAsync(DateTimeOffset.UnixEpoch, now.AddSeconds(1), 10);
+        if (json) WriteJson(new { schemaVersion = 1, running, coverage = windows });
+        else
+        {
+            Console.WriteLine(running ? "Application capture active." : "Application capture inactive.");
+            if (windows.Count > 0)
+            {
+                var last = windows[0];
+                Console.WriteLine($"Last interval ended {last.ToUtc:O} ({last.Mechanism}, {last.Precision}).");
+                Console.WriteLine(last.EventsLost is { } lost ? $"Reported events lost: {lost}." : "Event loss count unavailable.");
+                if (last.OverflowObservations != 0) Console.WriteLine($"Overflow or unreadable observations: {last.OverflowObservations}.");
+                if (last.Interruption is not null) Console.WriteLine(last.Interruption);
+            }
+        }
         return 0;
     }
 
     private static async Task<int> MonitorAsync(string[] arguments)
     {
-        if (!CommandLineArguments.ValidateOptions(arguments, [], ["--seconds"])) return 2;
-        var seconds = CommandLineArguments.ReadPositiveInteger(arguments, "--seconds", 60, 1, 86400);
+        if (!ValidateOptions(arguments, [], ["--seconds"])) return 2;
+        var seconds = ReadPositiveInteger(arguments, "--seconds", 60, 1, 86400);
         if (seconds is null) return 2;
-        if (!OperatingSystem.IsWindows())
+        var candidate = ApplicationTrafficProviders.ForCurrentPlatform();
+        var availability = candidate.GetAvailability();
+        if (candidate is not IApplicationTrafficCaptureProvider provider || !availability.IsAvailable)
         {
-            var availability = UnsupportedApplicationTrafficProvider.ForCurrentPlatform().GetAvailability();
-            Console.Error.WriteLine($"Per-application traffic capture is unavailable on this platform ({availability.PlatformMechanism}): {availability.Limitations}");
-            return 1;
-        }
-        if (TraceEventSession.IsElevated() != true)
-        {
-            Console.Error.WriteLine("Application traffic capture requires an elevated Administrator terminal because it uses Windows kernel ETW events.");
+            Console.Error.WriteLine($"Per-application traffic capture is unavailable ({availability.PlatformMechanism}): {availability.Limitations}");
             return 1;
         }
 
-        var capture = new ApplicationTrafficCapture();
-        var names = new ConcurrentDictionary<int, string>();
-        using var session = new TraceEventSession($"OctetLedger-Applications-{Environment.ProcessId}");
-        session.StopOnDispose = true;
-        void Add(DateTime timestamp, int processId, int size, bool received)
-        {
-            if (processId <= 0 || size <= 0) return;
-            var name = names.GetOrAdd(processId, id =>
-            {
-                try
-                {
-                    using var process = Process.GetProcessById(id);
-                    return NormalizeProcessName(process.ProcessName);
-                }
-                catch (ArgumentException) { return "unknown-process"; }
-                catch (InvalidOperationException) { return "unknown-process"; }
-                catch (System.ComponentModel.Win32Exception) { return "unknown-process"; }
-            });
-            capture.Record(timestamp, name, size, received);
-        }
-        // Accessing Source can start the session, so enable the kernel provider first.
-        session.EnableKernelProvider(KernelTraceEventParser.Keywords.NetworkTCPIP | KernelTraceEventParser.Keywords.Process);
-        var source = session.Source;
-        source.Kernel.ProcessStart += data => names[data.ProcessID] = NormalizeProcessName(data.ProcessName);
-        source.Kernel.ProcessStop += data => names.TryRemove(data.ProcessID, out _);
-        source.Kernel.TcpIpRecv += data => Add(data.TimeStamp, data.ProcessID, data.size, true);
-        source.Kernel.TcpIpSend += data => Add(data.TimeStamp, data.ProcessID, data.size, false);
-        source.Kernel.UdpIpRecv += data => Add(data.TimeStamp, data.ProcessID, data.size, true);
-        source.Kernel.UdpIpSend += data => Add(data.TimeStamp, data.ProcessID, data.size, false);
-        source.Kernel.TcpIpRecvIPV6 += data => Add(data.TimeStamp, data.ProcessID, data.size, true);
-        source.Kernel.TcpIpSendIPV6 += data => Add(data.TimeStamp, data.ProcessID, data.size, false);
-        source.Kernel.UdpIpRecvIPV6 += data => Add(data.TimeStamp, data.ProcessID, data.size, true);
-        source.Kernel.UdpIpSendIPV6 += data => Add(data.TimeStamp, data.ProcessID, data.size, false);
-        Console.WriteLine($"Capturing estimated per-application payload bytes for up to {seconds} seconds. Press Ctrl+C to stop.");
-        Console.WriteLine("Only this explicit monitoring window is recorded; totals may differ from interface counters.");
-        var processing = Task.Run(() => source.Process());
-        using var cancellation = new CancellationTokenSource();
-        ConsoleCancelEventHandler cancel = (_, eventArgs) =>
-        {
-            eventArgs.Cancel = true;
-            cancellation.Cancel();
-        };
+        Console.WriteLine($"Capturing {availability.PlatformMechanism} application traffic for up to {seconds} seconds. Press Ctrl+C to stop.");
+        Console.WriteLine("Application and interface totals cover different measurement scopes.");
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(seconds.Value));
+        ConsoleCancelEventHandler cancel = (_, eventArgs) => { eventArgs.Cancel = true; cancellation.Cancel(); };
         Console.CancelKeyPress += cancel;
+        var history = new ApplicationTrafficHistory();
+        long bytes = 0, lost = 0, overflow = 0;
+        var measured = false;
         try
         {
-            var delay = Task.Delay(TimeSpan.FromSeconds(seconds.Value), cancellation.Token);
-            var completed = await Task.WhenAny(delay, processing);
-            await completed;
+            await new ApplicationTrafficControl().CaptureAsync(provider, batch =>
+            {
+                history.Append(batch);
+                bytes += batch.Buckets.Sum(row => row.BytesReceived + row.BytesSent);
+                lost += batch.EventsLost ?? 0;
+                overflow += batch.OverflowObservations;
+                measured |= batch.Capability.Precision != AppTrafficPrecision.Unavailable;
+                if (batch.Interruption is not null && !batch.IsFinal) Console.Error.WriteLine(batch.Interruption);
+                return ValueTask.CompletedTask;
+            }, cancellation.Token);
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        finally
+        finally { Console.CancelKeyPress -= cancel; }
+        if (!measured)
         {
-            Console.CancelKeyPress -= cancel;
-            session.Stop();
+            Console.Error.WriteLine("No measured application traffic interval was completed.");
+            return 1;
         }
-        await processing;
-        var rows = capture.GetRows().ToArray();
-        ApplicationTrafficStore.Add(rows);
-        var applications = rows.Select(entry => entry.Row.ProcessName).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-        Console.WriteLine($"Recorded {ByteFormatter.Format(rows.Sum(entry => entry.Row.TotalBytes))} across {applications} applications.");
+        Console.WriteLine($"Recorded {ByteFormatter.Format(bytes)} in measured application intervals.");
+        if (lost != 0 || overflow != 0) Console.Error.WriteLine($"Partial capture: {lost} reported events lost; {overflow} overflow or unreadable observations.");
         return 0;
     }
 
-    private static string Trim(string value, int width) => value.Length <= width ? value : value[..(width - 1)] + "…";
-    private static string NormalizeProcessName(string? name)
+    private static int Stop(string[] arguments)
     {
-        if (string.IsNullOrWhiteSpace(name)) return "unknown-process";
-        return name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name : name + ".exe";
-    }
-    private static int Usage() { Console.Error.WriteLine("Usage: octetledger apps [top [--days N] [--count N]|monitor [--seconds N]]"); return 2; }
-}
-
-internal sealed class ApplicationTrafficCapture
-{
-    private readonly ConcurrentDictionary<string, ConcurrentDictionary<DateTimeOffset, Counters>> applications = new(StringComparer.OrdinalIgnoreCase);
-
-    public void Record(DateTimeOffset timestamp, string processName, int size, bool received)
-    {
-        var utc = timestamp.UtcDateTime;
-        var hour = new DateTimeOffset(utc.Year, utc.Month, utc.Day, utc.Hour, 0, 0, TimeSpan.Zero);
-        var totals = applications.GetOrAdd(processName, static _ => new());
-        totals.AddOrUpdate(hour,
-            _ => received ? new(size, 0) : new(0, size),
-            (_, current) => received
-                ? current with { Received = current.Received + size }
-                : current with { Sent = current.Sent + size });
+        if (!ValidateOptions(arguments, [], [])) return 2;
+        Console.WriteLine(new ApplicationTrafficControl().RequestStop()
+            ? "Application capture stop requested."
+            : "Application capture is inactive.");
+        return 0;
     }
 
-    public IEnumerable<(DateTimeOffset CapturedAt, ApplicationTrafficRow Row)> GetRows() =>
-        applications.SelectMany(application => application.Value.Select(hour =>
-            (hour.Key, new ApplicationTrafficRow(application.Key, hour.Value.Received, hour.Value.Sent))));
+    private static string Csv(string value)
+    {
+        var first = value.AsSpan().TrimStart();
+        if (!first.IsEmpty && first[0] is '=' or '+' or '-' or '@' || value.StartsWith('\t') || value.StartsWith('\r') || value.StartsWith('\n'))
+            value = "'" + value;
+        return "\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+    }
 
-    private sealed record Counters(long Received, long Sent);
+    private static void WriteJson<T>(T value) => Console.WriteLine(JsonSerializer.Serialize(value, Json));
+
+    private static string Trim(string value, int width)
+    {
+        var safe = string.Concat(value.Select(character => char.IsControl(character) ? ' ' : character));
+        return safe.Length <= width ? safe : safe[..(width - 1)] + "…";
+    }
+
+    private static int Usage()
+    {
+        Console.Error.WriteLine("Usage: octetledger apps [capabilities|status|live] [--json]");
+        Console.Error.WriteLine("       octetledger apps monitor [--seconds N] | apps stop");
+        Console.Error.WriteLine("       octetledger apps [top|history --id ID] [--days N] [--count N] [--offset N] [--format text|json|csv]");
+        Console.Error.WriteLine("       Top can be filtered with --search TEXT or --id ID and ordered with --sort total|received|sent|name.");
+        return 2;
+    }
 }

@@ -22,10 +22,6 @@
     <EmbeddedResource Include="Dashboard\*.*" LogicalName="OctetLedger.Dashboard.%(Filename)%(Extension)" />
   </ItemGroup>
 
-  <ItemGroup>
-    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.2.6" />
-  </ItemGroup>
-
   <Target Name="EmbedCollectorLauncher" BeforeTargets="AssignTargetPaths"
           Condition="'$(SelfContained)' == 'true' and ('$(RuntimeIdentifier)' == 'win-x64' or '$(RuntimeIdentifier)' == 'win-arm64')">
     <PropertyGroup>

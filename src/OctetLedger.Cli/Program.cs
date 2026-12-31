@@ -773,11 +773,11 @@ static int ShowHelp(string[] arguments)
             Serves a read-only dashboard on 127.0.0.1 only. It is not exposed to the network.
             """,
         "apps" => """
-            Usage: octetledger apps [top [--days N] [--count N]|monitor [--seconds N]]
+            Usage: octetledger apps [top|history|capabilities|status|live|monitor|stop]
 
-            Monitoring is opt-in and requires an elevated Administrator terminal. It records
-            estimated ETW payload bytes by process name only during explicit monitoring windows.
-            These estimates may differ from interface counters and are not billing-grade totals.
+            Use apps capabilities to inspect the local provider, permissions, and measurement scope.
+            Start a capture with apps monitor and stop it with Ctrl+C or apps stop.
+            Use apps top --format json to retrieve application IDs for apps history --id.
             """,
         "doctor" => """
             Usage: octetledger doctor [--json]

@@ -176,11 +176,11 @@ sleep 1
 "$BIN" diagnostics preview --data-dir "$DATA_DIR" > "$EVIDENCE_DIR/diagnostics-$RUNTIME.json"
 "$BIN" history --data-dir "$DATA_DIR" > "$EVIDENCE_DIR/history-$RUNTIME.txt"
 
-echo "=== EXPLICIT GUARD CHECK (apps monitor Windows ETW-only) ==="
-if "$BIN" apps monitor --data-dir "$DATA_DIR" >/dev/null 2>"$EVIDENCE_DIR/apps-guard-$RUNTIME.txt"; then
-    echo "ERROR: apps monitor should fail explicitly on Unix" >&2
-    exit 1
-fi
+echo "=== APPLICATION CAPABILITY AND OPT-IN CHECK ==="
+"$BIN" apps capabilities --json --data-dir "$DATA_DIR" | tee "$EVIDENCE_DIR/apps-capabilities-$RUNTIME.json"
+"$BIN" apps status --json --data-dir "$DATA_DIR" | tee "$EVIDENCE_DIR/apps-status-$RUNTIME.json"
+grep -q '"running":false' "$EVIDENCE_DIR/apps-status-$RUNTIME.json"
+test ! -e "$DATA_DIR/octetledger-apps.db"
 
 echo "=== UNIFIED DIAGNOSTICS (doctor & doctor --json non-destructive) ==="
 MISSING_DIR="$WORK/should-not-be-created"

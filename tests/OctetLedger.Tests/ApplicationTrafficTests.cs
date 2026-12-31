@@ -1,4 +1,3 @@
-using OctetLedger.Cli;
 using OctetLedger.Core;
 
 namespace OctetLedger.Tests;
@@ -12,12 +11,13 @@ public sealed class ApplicationTrafficTests
         try
         {
             var midnight = new DateTimeOffset(2026, 11, 18, 0, 0, 0, TimeSpan.Zero);
-            var capture = new ApplicationTrafficCapture();
-            capture.Record(midnight.AddSeconds(-1).ToOffset(TimeSpan.FromHours(2)), "browser.exe", 100, received: true);
-            capture.Record(midnight.AddMilliseconds(-100), "BROWSER.exe", 50, received: false);
-            capture.Record(midnight, "BROWSER.exe", 75, received: false);
-            capture.Record(midnight.AddSeconds(1), "browser.exe", 25, received: true);
-            ApplicationTrafficStore.Add(capture.GetRows(), path);
+            ApplicationTrafficStore.Add(
+            [
+                (midnight.AddSeconds(-1).ToOffset(TimeSpan.FromHours(2)), new ApplicationTrafficRow("browser.exe", 100, 0)),
+                (midnight.AddMilliseconds(-100), new ApplicationTrafficRow("browser.exe", 0, 50)),
+                (midnight, new ApplicationTrafficRow("browser.exe", 0, 75)),
+                (midnight.AddSeconds(1), new ApplicationTrafficRow("browser.exe", 25, 0))
+            ], path);
 
             Assert.Equal(new ApplicationTrafficRow("browser.exe", 125, 125),
                 Assert.Single(ApplicationTrafficStore.ReadTop(midnight.AddHours(-1), 10, path)));

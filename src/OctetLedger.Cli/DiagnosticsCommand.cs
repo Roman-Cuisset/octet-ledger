@@ -559,7 +559,7 @@ internal static class DiagnosticsCommand
         {
             if (serviceManager is { Available: false })
                 items.Add("systemd --user is unavailable in this session; background collection requires a manual service manager or 'octetledger monitor'.");
-            items.Add("Per-application traffic capture ('apps monitor') is Windows ETW-only until v0.16.0.");
+            items.Add("Run 'apps capabilities' to check the local application capture mechanism and permissions.");
             items.Add("Release SHA-256 verification checks archive integrity from the same GitHub Release origin, not independent publisher signing.");
         }
         else if (OperatingSystem.IsMacOS())
@@ -567,7 +567,7 @@ internal static class DiagnosticsCommand
             items.Add("macOS IFMIB_IFDATA counters may be quantized to 1 KiB steps; live >4 GiB rollover verification remains pending hardware observation.");
             items.Add("User LaunchAgent runs inside gui/<uid> login sessions (no pre-login root LaunchDaemon).");
             items.Add("Binaries are unsigned; Gatekeeper/SIP/xattrs are never disabled automatically.");
-            items.Add("Per-application traffic capture ('apps monitor') is Windows ETW-only until v0.16.0.");
+            items.Add("Run 'apps capabilities' to check the local application capture mechanism and permissions.");
             items.Add("Release SHA-256 verification checks archive integrity from the same GitHub Release origin, not independent publisher signing.");
         }
         else if (OperatingSystem.IsWindows())
