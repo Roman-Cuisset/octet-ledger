@@ -17,8 +17,12 @@ internal sealed class LinuxApplicationTrafficProvider : IApplicationTrafficCaptu
     public AppTrafficAvailability GetAvailability()
     {
         if (!Directory.Exists("/proc/self/fd"))
-            return Capability with { State = AppTrafficCapabilityState.Unavailable, Precision = AppTrafficPrecision.Unavailable,
-                Limitations = "procfs process file descriptors are unavailable." };
+            return Capability with
+            {
+                State = AppTrafficCapabilityState.Unavailable,
+                Precision = AppTrafficPrecision.Unavailable,
+                Limitations = "procfs process file descriptors are unavailable."
+            };
         try
         {
             // Query a live TCP socket we own so an idle host does not look like an old kernel.
@@ -29,8 +33,12 @@ internal sealed class LinuxApplicationTrafficProvider : IApplicationTrafficCaptu
             var inode = SocketInode(new FileInfo($"/proc/self/fd/{listener.Handle}").LinkTarget);
             if (inode is not null && LinuxTcpSocketCounters.Read(2, CancellationToken.None).Values.Any(item => item.Inode == inode))
                 return Capability;
-            return Capability with { State = AppTrafficCapabilityState.Unavailable, Precision = AppTrafficPrecision.Unavailable,
-                Limitations = "The kernel did not return TCP_INFO byte counters for a local probe socket." };
+            return Capability with
+            {
+                State = AppTrafficCapabilityState.Unavailable,
+                Precision = AppTrafficPrecision.Unavailable,
+                Limitations = "The kernel did not return TCP_INFO byte counters for a local probe socket."
+            };
         }
         catch (Exception e) when (e is Win32Exception or IOException or UnauthorizedAccessException or TimeoutException)
         {

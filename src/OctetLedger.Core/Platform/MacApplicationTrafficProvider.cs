@@ -13,8 +13,12 @@ internal sealed class MacApplicationTrafficProvider : IApplicationTrafficCapture
 
     public AppTrafficAvailability GetAvailability() => File.Exists(Nettop)
         ? Capability
-        : Capability with { State = AppTrafficCapabilityState.Unavailable, Precision = AppTrafficPrecision.Unavailable,
-            Limitations = "The system nettop command is missing." };
+        : Capability with
+        {
+            State = AppTrafficCapabilityState.Unavailable,
+            Precision = AppTrafficPrecision.Unavailable,
+            Limitations = "The system nettop command is missing."
+        };
 
     public async Task CaptureAsync(Func<AppTrafficBatch, ValueTask> publish, CancellationToken cancellationToken)
     {
