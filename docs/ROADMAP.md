@@ -49,7 +49,7 @@ It maintains a distinct, focused identity:
 | [v0.14.0](#v0140--network-engine-reliability-storage-efficiency-and-query-apis) | Network engine reliability, storage efficiency, and query APIs | Released (December 29, 2026) |
 | [v0.15.0](#v0150--native-platform-integration-and-full-functional-parity) | Native platform integration and full functional parity | Released (December 30, 2026) |
 | [v0.16.0](#v0160--per-application-network-monitoring) | Per-application network monitoring | Released (December 31, 2026) |
-| [v0.17.0](#v0170--advanced-statistics-and-analytics) | Advanced statistics and analytics | Planned |
+| [v0.17.0](#v0170--advanced-statistics-and-analytics) | Advanced statistics and analytics | In development |
 | [v0.18.0](#v0180--performance-and-distribution) | Performance and distribution | Planned |
 | [v0.19.0](#v0190--stability-and-10-readiness) | Stability and 1.0 readiness | Planned |
 | [v1.0.0](#v100--first-major-stable-release) | First major stable release | Planned |
@@ -277,7 +277,7 @@ See [docs/FUNCTIONAL_PARITY.md](FUNCTIONAL_PARITY.md) for the permanent cross-pl
 
 ### v0.17.0 — Advanced statistics and analytics
 
-**Status**: Planned.
+**Status**: In development. Version 0.16.0 remains stable.
 
 **Objective**: Enrich OctetLedger's own analysis and reporting capabilities.
 

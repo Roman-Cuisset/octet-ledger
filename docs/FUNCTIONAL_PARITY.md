@@ -25,6 +25,13 @@ This document is the permanent reference for **OctetLedger** functional parity a
 | **D** | Deferred to a planned future release (not missing permanently; see roadmap version) |
 | **N/A** | Not applicable for a demonstrated technical/OS reason |
 
+### v0.17.0 analytics development
+
+Core shares statistics, comparisons, forecasts, budgets and reports across the six targets.
+Inputs preserve platform-specific application capture coverage. Dashboard and CLI analytics
+are under development. Native OS and architecture qualification is scheduled for M2.
+See the [analytics architecture](architecture-v0.17.0.md).
+
 ### v0.16.0 application traffic and upgrade qualification
 
 Qualified source `1fda60fda7a07863fea7602f1d41346dfc5787aa`. The detailed tables below describe the v0.15.0 baseline. Native qualification used the exact self-contained v0.16.0 archives, ten concurrent IPv4 TCP workloads and separate IPv6 and UDP probes as applicable. [Main run](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52965129831) · [Linux ARM64](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52965760536) · [Linux ARM64 browser tests](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52967976839) · [Apple Silicon](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/53001149212/job/164107408275).
