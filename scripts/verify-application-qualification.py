@@ -155,8 +155,10 @@ def verify_profile(candidate, stable, profile):
         connection.execute("INSERT INTO application_traffic_hour VALUES (?,?,?,?)",
                            (legacy_name, hour.strftime("%Y-%m-%dT%H:%M:%S.0000000+00:00"), 100, 50))
     old_totals = json.loads(run(stable, profile, "total", "--all", "--json"))
-    old_hash = sha256(primary)
     assert json.loads(run(candidate, profile, "total", "--all", "--json")) == old_totals
+    # Global commands initialize v7 and can rewrite its existing application_id pragma.
+    # Measure file identity after that upgrade path, immediately before app-only commands.
+    old_hash = sha256(primary)
     assert json.loads(run(candidate, profile, "apps", "status", "--json"))["running"] is False
     assert run(candidate, profile, "apps", "database", "check").endswith("has not been created.")
     run(candidate, profile, "apps", "top", "--count", "0", expected=2)
@@ -185,8 +187,10 @@ def verify_profile(candidate, stable, profile):
     assert run(candidate, other, "apps", "database", "check").endswith("OK")
     assert not (other / primary.name).exists(), "Restoring OLAP unexpectedly created an interface database."
     new_hash = sha256(history)
+    primary_before_stable_reopen = sha256(primary)
     assert run(stable, profile, "db", "check").endswith("OK")
-    assert sha256(primary) == old_hash and sha256(history) == new_hash, "The stable executable changed stored histories."
+    assert sha256(primary) == primary_before_stable_reopen and sha256(history) == new_hash, "The stable executable changed stored histories."
+    assert json.loads(run(stable, profile, "total", "--all", "--json")) == old_totals
     assert run(candidate, profile, "apps", "database", "check").endswith("OK")
     assert json.loads(run(candidate, profile, "apps", "top", "--format", "json"))["applications"] == candidates
 

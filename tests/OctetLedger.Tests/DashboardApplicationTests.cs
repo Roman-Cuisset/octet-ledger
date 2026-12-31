@@ -1,5 +1,6 @@
 namespace OctetLedger.Tests;
 
+[Collection("Dashboard Chromium")]
 public sealed class DashboardApplicationTests
 {
     [Theory]

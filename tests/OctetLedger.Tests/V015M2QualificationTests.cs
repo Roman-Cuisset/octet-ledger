@@ -10,6 +10,7 @@ using OctetLedger.Core;
 
 namespace OctetLedger.Tests;
 
+[Collection("Process-wide qualification state")]
 public class V015M2QualificationTests
 {
     [Fact]
