@@ -350,15 +350,24 @@ public sealed class ApplicationTrafficHistory
         var connection = Connect(path, SqliteOpenMode.ReadWrite);
         try
         {
+            using var version = Command(connection, "PRAGMA user_version;");
+            if ((long)version.ExecuteScalar()! != 0)
+            {
+                Validate(connection, null);
+                return connection;
+            }
+
+            // Only initialization needs its own write transaction. Recheck after taking
+            // the lock because another process could have initialized the empty file.
             using var transaction = connection.BeginTransaction();
-            using var version = Command(connection, "PRAGMA user_version;", transaction);
-            if ((long)version.ExecuteScalar()! == 0)
+            using var lockedVersion = Command(connection, "PRAGMA user_version;", transaction);
+            if ((long)lockedVersion.ExecuteScalar()! != 0) Validate(connection, transaction);
+            else
             {
                 using var probe = Command(connection, "SELECT (SELECT COUNT(*) FROM sqlite_schema) + (SELECT application_id FROM pragma_application_id);", transaction);
                 if ((long)probe.ExecuteScalar()! != 0) throw new InvalidDataException("Unrecognized application traffic database.");
                 Initialize(connection, transaction);
             }
-            else Validate(connection, transaction);
             transaction.Commit();
             return connection;
         }
@@ -373,7 +382,7 @@ public sealed class ApplicationTrafficHistory
             Mode = mode,
             Pooling = false,
             ForeignKeys = true,
-            DefaultTimeout = 3
+            DefaultTimeout = 5
         }.ToString());
         try { connection.Open(); return connection; }
         catch { connection.Dispose(); throw; }
