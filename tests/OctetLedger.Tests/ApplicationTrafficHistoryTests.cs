@@ -23,7 +23,8 @@ public sealed class ApplicationTrafficHistoryTests : IDisposable
         history.Append(batch);
         history.Append(batch);
         history.Append(batch with { Sequence = 1, FromUtc = hour.AddSeconds(5), ToUtc = hour.AddSeconds(10), Buckets = [],
-            Interruption = "Probe unavailable", Capability = Capability with { Precision = AppTrafficPrecision.Unavailable } });
+            Interruption = "Probe unavailable", Capability = Capability with { Precision = AppTrafficPrecision.Unavailable },
+            IsFinal = true });
 
         var query = new AppTrafficQuery(hour, hour.AddHours(1));
         var rows = await history.ReadTopAsync(query);
@@ -39,6 +40,20 @@ public sealed class ApplicationTrafficHistoryTests : IDisposable
         Assert.Equal(new AppTrafficCoverageSummary(1, 1, 1, 0, 0),
             await history.ReadCoverageSummaryAsync(hour, hour.AddHours(1)));
         Assert.Equal(original, File.ReadAllBytes(legacy));
+    }
+
+    [Fact]
+    public async Task RecentRatesUseTheMeasuredIntervalAndDisappearOnStop()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var hour = ApplicationTrafficAggregation.Hour(now);
+        var history = new ApplicationTrafficHistory(Path.Combine(directory, "apps.db"), Path.Combine(directory, "legacy.db"));
+        var batch = new AppTrafficBatch(Guid.NewGuid(), 0, now.AddSeconds(-5), now, Capability,
+            [new(Example, hour, 200, 50)]);
+        history.Append(batch);
+        Assert.Equal(new AppTrafficRate(Example, 40, 10), Assert.Single(await history.ReadRecentRatesAsync()));
+        history.Append(batch with { Sequence = 1, IsFinal = true, FromUtc = now, ToUtc = now.AddMilliseconds(10), Buckets = [] });
+        Assert.Empty(await history.ReadRecentRatesAsync());
     }
 
     [Fact]
