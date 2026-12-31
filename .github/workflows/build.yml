@@ -17,6 +17,15 @@ on:
         required: false
         type: boolean
         default: false
+      only_osx_arm64:
+        description: "Run only Apple Silicon qualification on macOS 26"
+        required: false
+        type: boolean
+        default: false
+      macos_candidate_sha:
+        description: "Exact source commit for a targeted macOS rerun"
+        required: false
+        type: string
       only_linux_arm64:
         description: "Run only the native Linux ARM64 job"
         required: false
@@ -32,7 +41,7 @@ permissions:
 
 jobs:
   windows:
-    if: ${{ inputs.only_osx_x64 != true && inputs.only_linux_arm64 != true }}
+    if: ${{ inputs.only_osx_x64 != true && inputs.only_osx_arm64 != true && inputs.only_linux_arm64 != true }}
     runs-on: windows-latest
     steps:
       - name: Check out repository
@@ -150,7 +159,7 @@ jobs:
           if-no-files-found: error
 
   arm64:
-    if: ${{ inputs.skip_arm64 != true && inputs.only_osx_x64 != true && inputs.only_linux_arm64 != true }}
+    if: ${{ inputs.skip_arm64 != true && inputs.only_osx_x64 != true && inputs.only_osx_arm64 != true && inputs.only_linux_arm64 != true }}
     runs-on: windows-11-arm
     steps:
       - name: Check out repository
@@ -302,7 +311,7 @@ jobs:
           if-no-files-found: error
 
   linux:
-    if: ${{ inputs.only_osx_x64 != true }}
+    if: ${{ inputs.only_osx_x64 != true && inputs.only_osx_arm64 != true }}
     strategy:
       fail-fast: false
       matrix:
@@ -434,11 +443,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.only_osx_x64 == true && '[{"runtime":"osx-x64","runner":"macos-15-intel","architecture":"X64","dotnet_arch":"x64"}]' || '[{"runtime":"osx-x64","runner":"macos-15-intel","architecture":"X64","dotnet_arch":"x64"},{"runtime":"osx-arm64","runner":"macos-15","architecture":"ARM64","dotnet_arch":"arm64"}]') }}
+        include: ${{ fromJSON(inputs.only_osx_arm64 == true && '[{"runtime":"osx-arm64","runner":"macos-26","architecture":"ARM64","dotnet_arch":"arm64"}]' || inputs.only_osx_x64 == true && '[{"runtime":"osx-x64","runner":"macos-15-intel","architecture":"X64","dotnet_arch":"x64"}]' || '[{"runtime":"osx-x64","runner":"macos-15-intel","architecture":"X64","dotnet_arch":"x64"},{"runtime":"osx-arm64","runner":"macos-15","architecture":"ARM64","dotnet_arch":"arm64"}]') }}
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.macos_candidate_sha || github.sha }}
 
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
@@ -447,6 +458,8 @@ jobs:
 
       - name: Verify native architecture
         run: |
+          mkdir -p artifacts/validation
+          git rev-parse HEAD > "artifacts/validation/source-${{ matrix.runtime }}.txt"
           if [[ "$RUNNER_ARCH" != "${{ matrix.architecture }}" ]]; then
             echo "Expected ${{ matrix.architecture }}, got $RUNNER_ARCH" >&2
             exit 1
