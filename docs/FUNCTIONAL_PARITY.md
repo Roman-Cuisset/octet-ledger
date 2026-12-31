@@ -25,22 +25,26 @@ This document is the permanent reference for **OctetLedger** functional parity a
 | **D** | Deferred to a planned future release (not missing permanently; see roadmap version) |
 | **N/A** | Not applicable for a demonstrated technical/OS reason |
 
-### v0.16.0 M1 application traffic
+### v0.16.0 M2 candidate application traffic
 
-These results apply to the M1 branch. The tables below remain the v0.15.0 qualification baseline.
+Candidate source `1fda60fda7a07863fea7602f1d41346dfc5787aa`. The detailed tables below remain the published v0.15.0 baseline. Native qualification used self-contained candidate archives, ten concurrent IPv4 TCP workloads and separate IPv6 and UDP probes as applicable. [Main run](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52965129831) · [Linux ARM64](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52965760536) · [Apple Silicon](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52967035061).
 
 | Capability | win-x64 | win-arm64 | linux-x64 | linux-arm64 | osx-x64 | osx-arm64 |
 |---|---|---|---|---|---|---|
-| Native application RX/TX | P · ETW IPv6 TCP/UDP smoke | P · ETW implementation, native pending | P · TCP IPv4/IPv6 on WSL2 | P · TCP IPv6 hosted smoke | P · nettop IPv4 TCP/UDP smoke | P · nettop IPv6 TCP/UDP smoke |
-| Capture permissions | P · normal token denied locally; hosted capture passed | P · system ETW logger access, delegation unverified | P · unprivileged TCP counters, visible procfs descriptors | P · unprivileged TCP counters, visible procfs descriptors | P · system nettop and process metadata visibility | P · system nettop and process metadata visibility |
-| UDP volume | P · IPv6 smoke | P · implementation, native pending | N/A · TCP_INFO path | N/A · TCP_INFO path | P · IPv4 smoke | P · IPv6 smoke |
-| Application identity and history | P · executable path, process instance or system category | P · same provider contract | P · stable TCP socket cookie and procfs owner | P · same provider contract | P · process summary and verified identity | P · same provider contract |
-| CLI history, export and stop | P · shared implementation | P · shared implementation | P · shared implementation | P · shared implementation | P · shared implementation | P · shared implementation |
-| Coverage, loss and recent rates | P · ETW loss count and quality | P · same provider contract | P · sampled TCP coverage, event loss count unavailable | P · same provider contract | P · sampled nettop coverage, event loss count unavailable | P · same provider contract |
-| Local dashboard Applications section | P · desktop/mobile browser evidence | P · shared implementation | P · shared implementation | P · shared implementation | P · shared implementation | P · shared implementation |
-| Interface-only collection fallback | Q (v0.15.0 baseline) | Q (v0.15.0 baseline) | Q (v0.15.0 baseline) | Q (v0.15.0 baseline) | Q (v0.15.0 baseline) | Q (v0.15.0 baseline) |
+| Application RX/TX | Q · kernel ETW, TCP/UDP v4/v6 | Q · kernel ETW, TCP/UDP v4/v6 | P · sampled TCP v4/v6 | P · sampled TCP v4/v6 | P · nettop TCP/UDP v4/v6 | P · M1 nettop smoke only |
+| UDP | Q · controlled v4/v6 probes | Q · controlled v4/v6 probes | N/A · outside TCP scope | N/A · outside TCP scope | P · sampled v4/v6 probes | P · M1 nettop smoke only |
+| Capture permissions | P · authorized system logger; standard-token denial verified | P · authorized system logger; delegated rights unverified | P · readable procfs ownership in the collector's namespace | P · same constraints | P · nettop access and available process metadata | P · nettop access and available process metadata |
+| Capture lifecycle | Q · explicit capture, duplicate refusal and verified stale ETW session recovery | Q · same native checks | Q · explicit capture and stop | Q · explicit capture and stop | P · explicit capture and stop; abrupt child cleanup unverified | P · final-candidate run blocked by runner capacity |
+| Dashboard Applications | Q · Chromium and HTTP | Q · Chromium and HTTP | Q · Chromium and HTTP | Q · HTTP on Ubuntu 24.04; Chromium sandboxed on Ubuntu 22.04 | Q · Chromium and HTTP | P · final-candidate run blocked by runner capacity |
+| Interface collection, v7 and OLAP backup and reopen | Q | Q | Q | Q | Q | P · final-candidate run blocked by runner capacity |
 
-M1 smoke tests exercise controlled local transfers. Full cross-platform qualification is scheduled for M2. See [the provider architecture](architecture-v0.16.0.md) for scope, permissions, and limitations. The [first hosted run](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52922494137) reproduced a macOS continuous-mode timeout. The [subsequent hosted run](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52924955865) passed with bounded nettop invocations.
+Windows reports observed payload and the provider's event-loss count. Automatic recovery requires a receipt that still matches the native logger and a verified exited owner. Linux reports received and acknowledged TCP payload deltas for sockets visible on two samples. UDP and connections that close between samples are outside that scope. macOS reports nettop process deltas from bounded runs and discards the cumulative baseline. Short processes and gaps between runs reduce coverage. Both sampled providers leave native event-loss counts unavailable.
+
+Application capture is a separate foreground session. Recent rates require a measured interval. Observed traffic with uncertain ownership is reported as unattributed. Application bytes and interface bytes have independent accounting scopes. See [provider architecture and future approaches](architecture-v0.16.0.md) and the [native ETW ownership probes](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52928825256).
+
+The Ubuntu 24.04 ARM64 runner refused to start Chromium with its sandbox. The targeted Ubuntu 22.04 ARM64 run passed all 32 filtered dashboard test cases on the exact same candidate source, including the 12 that launch Chromium, with the sandbox enabled. [Linux ARM64 browser evidence](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52967976839).
+
+GitHub Actions cancelled the macOS 15 and macOS 26 Apple Silicon jobs before assigning a runner. The M1 smoke evidence remains useful for comparison. M3 requires native results and an archive from the M2 candidate commit for this target.
 
 ---
 
@@ -220,7 +224,7 @@ M1 smoke tests exercise controlled local transfers. Full cross-platform qualific
 
 ## Remaining Exceptions and Documented Limitations
 
-1. **Per-application traffic capture (`apps monitor`)**: Existing Windows ETW feature; Unix parity (Linux eBPF/netfilter, macOS Network Extension/nettop) is explicitly deferred to **v0.16.0** (not claimed impossible).
+1. **Per-application traffic capture (`apps monitor`)**: See the v0.16.0 candidate matrix above for observed protocol coverage, permissions, and limitations. The published v0.15.0 baseline supports ETW capture on Windows.
 2. **Real OS reboot and user re-login (Linux `systemd --user` & macOS `launchd`)**: Ephemeral GitHub-hosted runners cannot execute real reboots or interactive logout/login cycles. Unit/plist registration, autostart enablement, `restart`, `stop`, `start`, duplicate exit `3`, `TMPDIR` isolation, and `kill -9` crash recovery **were** qualified natively.
 3. **macOS physical `en0` >4 GiB rollover**: **4.08 GiB live continuity was qualified on `lo0` loopback** on both macOS 15 Intel and Apple Silicon (`netstat -ibn -I lo0` exact delta match). Physical `en0` rollover remains unverified in CI (~111 MiB transferred); 1 KiB quantization may apply depending on OS policy.
 4. **Power-loss durability vs atomic rename**: `Flush(flushToDisk: true)` and POSIX `fsync(dirfd)` harden transaction journals and replacements, but true power-cut testing on physical hardware was not performed.
