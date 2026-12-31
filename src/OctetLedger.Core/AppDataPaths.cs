@@ -56,6 +56,7 @@ public static class AppDataPaths
     }
 
     public static string DatabasePath => Path.Combine(DataDirectory, "octetledger.db");
+    public static string ApplicationTrafficDatabasePath => Path.Combine(DataDirectory, "octetledger-apps.db");
 
     public static string SettingsPath => Path.Combine(DataDirectory, "settings.json");
 
