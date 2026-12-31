@@ -78,14 +78,16 @@ internal static class DiagnosticsCommand
             collector = new CollectorTaskStatus(false, "Unavailable");
         }
         var database = File.Exists(AppDataPaths.DatabasePath) ? TrafficStore.CheckIntegrity(AppDataPaths.DatabasePath) : null;
+        var applicationDatabase = File.Exists(AppDataPaths.ApplicationTrafficDatabasePath)
+            ? ApplicationTrafficHistory.CheckIntegrity(AppDataPaths.ApplicationTrafficDatabasePath) : null;
         return SerializeDiagnosticReport(version, now, collector, portable,
             !portable && CollectorTaskManager.StopRequested, database,
-            CollectorTaskManager.ReadEvents(DateTimeOffset.MinValue, now));
+            CollectorTaskManager.ReadEvents(DateTimeOffset.MinValue, now), applicationDatabase);
     }
 
     internal static string SerializeDiagnosticReport(Version version, DateTimeOffset snapshotUtc,
         CollectorTaskStatus collector, bool portable, bool stopRequested, DatabaseCheckResult? database,
-        IReadOnlyList<CollectorEvent> events)
+        IReadOnlyList<CollectorEvent> events, DatabaseCheckResult? applicationDatabase = null)
     {
         var timeline = events.Select(item => new
         {
@@ -117,6 +119,11 @@ internal static class DiagnosticsCommand
             {
                 SupportedSchemaVersion = TrafficStore.CurrentSchemaVersion,
                 Integrity = database is null ? "not_created" : database.IsHealthy ? "healthy" : "failed"
+            },
+            ApplicationDatabase = new
+            {
+                SupportedSchemaVersion = ApplicationTrafficHistory.CurrentSchemaVersion,
+                Integrity = applicationDatabase is null ? "not_created" : applicationDatabase.IsHealthy ? "healthy" : "failed"
             },
             EventHistory = new
             {
@@ -286,6 +293,9 @@ internal static class DiagnosticsCommand
             warnings.Add("Database: not created yet");
         }
 
+        var applicationDatabase = File.Exists(AppDataPaths.ApplicationTrafficDatabasePath)
+            ? ApplicationTrafficHistory.CheckIntegrity(AppDataPaths.ApplicationTrafficDatabasePath) : null;
+        if (applicationDatabase is { IsHealthy: false }) failures++;
         var allInterfaces = NetworkInterfaceReader.ReadDistinct();
         var activeInterfaces = allInterfaces.Where(snapshot => snapshot.Status == "Up").ToArray();
         var physicalInterfaces = activeInterfaces.Where(snapshot => NetworkInterfaceSelector.IsLikelyPhysical(snapshot.Name, snapshot.Description, snapshot.Type)).ToArray();
@@ -407,6 +417,7 @@ internal static class DiagnosticsCommand
                     dataDirectoryExists = dataDirExists,
                     dataDirectoryWritable = dataDirWritable,
                     databasePath = AppDataPaths.DatabasePath,
+                    applicationDatabasePath = AppDataPaths.ApplicationTrafficDatabasePath,
                     settingsPath = AppDataPaths.SettingsPath,
                     collectorLogPath = CollectorTaskManager.LogPath,
                     serviceUnitPath = serviceManager?.UnitPath
@@ -453,6 +464,11 @@ internal static class DiagnosticsCommand
                     trackedInterfaces,
                     storedMinutes
                 },
+                applicationDatabase = new
+                {
+                    state = applicationDatabase is null ? "not_created" : applicationDatabase.IsHealthy ? "healthy" : "failed",
+                    supportedSchemaVersion = ApplicationTrafficHistory.CurrentSchemaVersion
+                },
                 updates = new
                 {
                     status = updaterStatus,
@@ -488,6 +504,10 @@ internal static class DiagnosticsCommand
             WriteCheck(output, "Database", databaseHealthy, dbDetail);
         else
             output.WriteLine($"WARN  Database: not created yet (supported schema v{TrafficStore.CurrentSchemaVersion})");
+        if (applicationDatabase is not null)
+            WriteCheck(output, "Application database", applicationDatabase.IsHealthy,
+                applicationDatabase.IsHealthy ? $"integrity OK (OLAP v{ApplicationTrafficHistory.CurrentSchemaVersion})" :
+                "integrity check failed; run 'apps database check' for details");
 
         WriteCheck(output, "Network", activeInterfaces.Length > 0, $"{activeInterfaces.Length.ToString(CultureInfo.InvariantCulture)} active interface(s), {physicalInterfaces.Length} physical");
         foreach (var iface in physicalInterfaces)

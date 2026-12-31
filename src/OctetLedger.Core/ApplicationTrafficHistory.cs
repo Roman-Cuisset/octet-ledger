@@ -38,6 +38,8 @@ public sealed class ApplicationTrafficHistory
     private readonly string path;
     private readonly string legacyPath;
 
+    public static int CurrentSchemaVersion => SchemaVersion;
+
     public ApplicationTrafficHistory(string? databasePath = null, string? legacyDatabasePath = null)
     {
         path = Path.GetFullPath(databasePath ?? AppDataPaths.ApplicationTrafficDatabasePath);
@@ -182,21 +184,70 @@ public sealed class ApplicationTrafficHistory
     public void Backup(string destination)
     {
         var fullPath = Path.GetFullPath(destination);
-        using (File.Open(fullPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None)) { }
+        CreatePrivateFile(fullPath, FileMode.CreateNew);
         try
         {
             using var source = OpenRead();
             using var target = Connect(fullPath, SqliteOpenMode.ReadWrite);
             source.BackupDatabase(target);
-            using var check = Command(target, "PRAGMA quick_check;");
-            if (!string.Equals(check.ExecuteScalar() as string, "ok", StringComparison.Ordinal))
-                throw new InvalidDataException("Application traffic archive failed its integrity check.");
+            var check = CheckIntegrity(target);
+            if (!check.IsHealthy)
+                throw new InvalidDataException($"Application traffic archive failed its integrity check: {string.Join(", ", check.Messages)}");
         }
         catch
         {
             File.Delete(fullPath);
             throw;
         }
+    }
+
+    /// <summary>Verifies an existing OLAP database without initializing it or opening it for writing.</summary>
+    public static DatabaseCheckResult CheckIntegrity(string databasePath)
+    {
+        try
+        {
+            using var connection = Connect(Path.GetFullPath(databasePath), SqliteOpenMode.ReadOnly);
+            return CheckIntegrity(connection);
+        }
+        catch (Exception exception) when (exception is SqliteException or InvalidDataException or
+                                          IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return new DatabaseCheckResult(false, [exception.Message]);
+        }
+    }
+
+    /// <summary>Restores an OLAP snapshot while keeping the previous file and excluding active captures in this profile.</summary>
+    public DatabaseRestoreResult Restore(string source)
+    {
+        using var lease = new ApplicationTrafficControl(Path.GetDirectoryName(path)).AcquireCaptureLease();
+        return TrafficStore.RestoreCheckedDatabase(source, path, CheckIntegrity, "octetledger-apps", privateFile: true);
+    }
+
+    internal static void CreatePrivateFile(string path, FileMode mode)
+    {
+        var options = new FileStreamOptions { Mode = mode, Access = FileAccess.Write, Share = FileShare.ReadWrite };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        using var file = File.Open(path, options);
+    }
+
+    private static DatabaseCheckResult CheckIntegrity(SqliteConnection connection)
+    {
+        Validate(connection, null);
+        // Resolve the expected tables and columns even if the database contains no rows.
+        using var schema = Command(connection, """
+            SELECT a.identity, a.name, a.kind, a.path, h.mechanism, h.scope, h.hour_s, h.rx, h.tx,
+                   h.last_rx, h.last_tx, b.capture, b.sequence, b.start_ms, b.end_ms,
+                   b.precision, b.lost, b.overflow, b.interruption, b.final
+            FROM application a JOIN application_hour h ON h.application = a.id
+            JOIN capture_batch b ON b.id = h.last_batch LIMIT 0;
+            """);
+        schema.ExecuteScalar();
+        using var check = Command(connection, "PRAGMA integrity_check;");
+        var messages = Read(check, reader => reader.GetString(0), CancellationToken.None);
+        using var references = Command(connection, "PRAGMA foreign_key_check;");
+        if (references.ExecuteScalar() is not null)
+            messages.Add("Application traffic history contains invalid references.");
+        return new DatabaseCheckResult(messages.Count == 1 && messages[0] == "ok", messages);
     }
 
     /// <summary>Explicitly retains only hours on or after the given UTC hour. Archive first to preserve older data.</summary>
@@ -295,7 +346,8 @@ public sealed class ApplicationTrafficHistory
     private SqliteConnection OpenWrite()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var connection = Connect(path, SqliteOpenMode.ReadWriteCreate);
+        if (!File.Exists(path)) CreatePrivateFile(path, FileMode.OpenOrCreate);
+        var connection = Connect(path, SqliteOpenMode.ReadWrite);
         try
         {
             using var transaction = connection.BeginTransaction();
@@ -318,7 +370,10 @@ public sealed class ApplicationTrafficHistory
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = mode == SqliteOpenMode.Memory ? "file::memory:" : new Uri(file).AbsoluteUri,
-            Mode = mode, Pooling = false, ForeignKeys = true, DefaultTimeout = 3
+            Mode = mode,
+            Pooling = false,
+            ForeignKeys = true,
+            DefaultTimeout = 3
         }.ToString());
         try { connection.Open(); return connection; }
         catch { connection.Dispose(); throw; }

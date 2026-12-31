@@ -24,15 +24,86 @@ internal static class ApplicationTrafficCommand
                 "monitor" => await MonitorAsync(options),
                 "capabilities" or "status" or "live" => await ShowStateAsync(options, action),
                 "stop" => Stop(options),
+                "database" => ManageHistory(options),
                 _ => Usage()
             };
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or
                                           InvalidOperationException or System.ComponentModel.Win32Exception or
                                           System.Runtime.InteropServices.COMException or Microsoft.Data.Sqlite.SqliteException)
         {
             Console.Error.WriteLine($"Application traffic failed: {exception.Message}");
             return 1;
+        }
+    }
+
+    private static int ManageHistory(string[] arguments)
+    {
+        var operation = arguments.FirstOrDefault()?.ToLowerInvariant();
+        if (operation == "check" && arguments.Length is 1 or 2)
+        {
+            var path = arguments.Length == 2 ? arguments[1] : AppDataPaths.ApplicationTrafficDatabasePath;
+            if (arguments.Length == 1 && !File.Exists(path))
+            {
+                Console.WriteLine("Application traffic history has not been created.");
+                return 0;
+            }
+            var result = ApplicationTrafficHistory.CheckIntegrity(path);
+            Console.WriteLine(result.IsHealthy ? "Application database integrity: OK" : "Application database integrity: FAILED");
+            if (!result.IsHealthy) foreach (var message in result.Messages) Console.Error.WriteLine(message);
+            return result.IsHealthy ? 0 : 1;
+        }
+        if (arguments.Length != 2 || string.IsNullOrWhiteSpace(arguments[1])) return Usage();
+
+        var history = new ApplicationTrafficHistory();
+        switch (operation)
+        {
+            case "backup":
+                if (!File.Exists(AppDataPaths.ApplicationTrafficDatabasePath))
+                    throw new InvalidOperationException("Application traffic history has not been created.");
+                history.Backup(arguments[1]);
+                Console.WriteLine($"Application database backup created: {Path.GetFullPath(arguments[1])}");
+                return 0;
+            case "restore":
+                var restored = history.Restore(arguments[1]);
+                Console.WriteLine($"Application database restored: {restored.DatabasePath}");
+                if (restored.PreviousDatabaseBackupPath is not null)
+                    Console.WriteLine($"Previous application database preserved: {restored.PreviousDatabaseBackupPath}");
+                return 0;
+            default:
+                return Usage();
+        }
+    }
+
+    internal static int BackupProfile(string destination)
+    {
+        var target = Path.GetFullPath(destination);
+        if (Directory.Exists(target) || File.Exists(target))
+            throw new IOException("The profile backup needs a new destination directory.");
+
+        var temporary = target + $".{Guid.NewGuid():N}.tmp";
+        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(temporary);
+        else Directory.CreateDirectory(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            using var store = new TrafficStore();
+            var primary = store.Backup(Path.Combine(temporary, Path.GetFileName(AppDataPaths.DatabasePath)));
+            if (!TrafficStore.CheckIntegrity(primary).IsHealthy)
+                throw new InvalidDataException("The interface database backup failed its integrity check.");
+
+            var includesApplications = File.Exists(AppDataPaths.ApplicationTrafficDatabasePath);
+            if (includesApplications)
+                new ApplicationTrafficHistory().Backup(Path.Combine(temporary, Path.GetFileName(AppDataPaths.ApplicationTrafficDatabasePath)));
+            Directory.Move(temporary, target);
+            Console.WriteLine($"Database snapshots: {target}");
+            Console.WriteLine(includesApplications
+                ? "Interface and application databases were backed up separately."
+                : "Interface database backed up. Application history had not been created.");
+            return 0;
+        }
+        finally
+        {
+            if (Directory.Exists(temporary)) Directory.Delete(temporary, recursive: true);
         }
     }
 
@@ -217,6 +288,7 @@ internal static class ApplicationTrafficCommand
     {
         Console.Error.WriteLine("Usage: octetledger apps [capabilities|status|live] [--json]");
         Console.Error.WriteLine("       octetledger apps monitor [--seconds N] | apps stop");
+        Console.Error.WriteLine("       octetledger apps database [check [path]|backup <path>|restore <path>]");
         Console.Error.WriteLine("       octetledger apps [top|history --id ID] [--days N] [--count N] [--offset N] [--format text|json|csv]");
         Console.Error.WriteLine("       Top can be filtered with --search TEXT or --id ID and ordered with --sort total|received|sent|name.");
         return 2;

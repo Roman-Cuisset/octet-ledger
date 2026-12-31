@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using OctetLedger.Core;
 
 namespace OctetLedger.Tests;
@@ -22,9 +23,16 @@ public sealed class ApplicationTrafficHistoryTests : IDisposable
             [new(Example, hour, 10, 20), new(Example, hour, 5, 6)], EventsLost: 0);
         history.Append(batch);
         history.Append(batch);
-        history.Append(batch with { Sequence = 1, FromUtc = hour.AddSeconds(5), ToUtc = hour.AddSeconds(10), Buckets = [],
-            Interruption = "Probe unavailable", Capability = Capability with { Precision = AppTrafficPrecision.Unavailable },
-            IsFinal = true });
+        history.Append(batch with
+        {
+            Sequence = 1,
+            FromUtc = hour.AddSeconds(5),
+            ToUtc = hour.AddSeconds(10),
+            Buckets = [],
+            Interruption = "Probe unavailable",
+            Capability = Capability with { Precision = AppTrafficPrecision.Unavailable },
+            IsFinal = true
+        });
 
         var query = new AppTrafficQuery(hour, hour.AddHours(1));
         var rows = await history.ReadTopAsync(query);
@@ -54,6 +62,95 @@ public sealed class ApplicationTrafficHistoryTests : IDisposable
         Assert.Equal(new AppTrafficRate(Example, 40, 10), Assert.Single(await history.ReadRecentRatesAsync()));
         history.Append(batch with { Sequence = 1, IsFinal = true, FromUtc = now, ToUtc = now.AddMilliseconds(10), Buckets = [] });
         Assert.Empty(await history.ReadRecentRatesAsync());
+    }
+
+    [Fact]
+    public async Task FailedBatchLeavesNoPartialHistoryAndCanBeRetried()
+    {
+        var file = Path.Combine(directory, "apps.db");
+        var history = new ApplicationTrafficHistory(file, Path.Combine(directory, "legacy.db"));
+        var hour = ApplicationTrafficAggregation.Hour(DateTimeOffset.UtcNow);
+        var seed = new AppTrafficBatch(Guid.NewGuid(), 0, hour, hour.AddSeconds(5), Capability, []);
+        history.Append(seed);
+        using var fault = new SqliteConnection($"Data Source={file};Pooling=False");
+        fault.Open();
+        using var command = fault.CreateCommand();
+        command.CommandText = """
+            CREATE TRIGGER fail_qualification_write BEFORE INSERT ON application_hour WHEN NEW.rx = 99
+            BEGIN SELECT RAISE(ABORT, 'qualification write failed'); END;
+            """;
+        command.ExecuteNonQuery();
+
+        var pending = seed with { Sequence = 1, Buckets = [new(Example, hour, 10, 20), new(Example with { Id = "other" }, hour, 99, 29)] };
+        Assert.Throws<SqliteException>(() => history.Append(pending));
+        var query = new AppTrafficQuery(hour, hour.AddHours(1));
+        Assert.Empty(await history.ReadTopAsync(query));
+        Assert.Single(await history.ReadCoverageAsync(hour, hour.AddHours(1)));
+        command.CommandText = "DROP TRIGGER fail_qualification_write;";
+        command.ExecuteNonQuery();
+
+        history.Append(pending);
+        history.Append(pending);
+        Assert.Equal(109, (await history.ReadTopAsync(query)).Sum(row => row.BytesReceived));
+        Assert.Equal(2, (await history.ReadCoverageAsync(hour, hour.AddHours(1))).Count);
+    }
+
+    [Fact]
+    public async Task ConcurrentPublicationsAreIdempotentAndBackupRestoresOnlyApplicationHistory()
+    {
+        var file = Path.Combine(directory, "apps.db");
+        var backup = Path.Combine(directory, "apps-backup.db");
+        var legacy = Path.Combine(directory, "interface.db");
+        var hour = ApplicationTrafficAggregation.Hour(DateTimeOffset.UtcNow);
+        ApplicationTrafficStore.Add(hour, [new ApplicationTrafficRow("Legacy app", 200, 100)], legacy);
+        var originalLegacy = File.ReadAllBytes(legacy);
+        var history = new ApplicationTrafficHistory(file, legacy);
+        var query = new AppTrafficQuery(hour, hour.AddHours(1), ApplicationId: Example.Id);
+        var batch = new AppTrafficBatch(Guid.NewGuid(), 0, hour, hour.AddSeconds(4), Capability, [new(Example, hour, 2, 3)]);
+        history.Append(batch);
+        var writers = Enumerable.Range(0, 20).Select(sequence => Task.Run(() =>
+        {
+            history.Append(batch with { Sequence = sequence });
+            history.Append(batch with { Sequence = sequence });
+        })).ToArray();
+        var snapshot = Task.Run(() => history.Backup(backup));
+        await Task.WhenAll(writers.Append(snapshot));
+        Assert.Equal(40, Assert.Single(await history.ReadTopAsync(query)).BytesReceived);
+        Assert.True(ApplicationTrafficHistory.CheckIntegrity(backup).IsHealthy);
+        var archived = Assert.Single(await new ApplicationTrafficHistory(backup, legacy).ReadTopAsync(query));
+        Assert.InRange(archived.BytesReceived, 2, 40);
+        Assert.Equal(0, archived.BytesReceived % 2);
+
+        var restored = history.Restore(backup);
+        Assert.NotNull(restored.PreviousDatabaseBackupPath);
+        Assert.Equal(40, Assert.Single(await new ApplicationTrafficHistory(restored.PreviousDatabaseBackupPath, legacy).ReadTopAsync(query)).BytesReceived);
+        Assert.Equal(archived, Assert.Single(await history.ReadTopAsync(query)));
+        Assert.Equal(originalLegacy, File.ReadAllBytes(legacy));
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(file));
+    }
+
+    [Fact]
+    public async Task RestoreRejectsInvalidSourceAndPreservesDamagedDestination()
+    {
+        var file = Path.Combine(directory, "apps.db");
+        var wrong = Path.Combine(directory, "wrong.db");
+        var snapshot = Path.Combine(directory, "snapshot.db");
+        var history = new ApplicationTrafficHistory(file, Path.Combine(directory, "legacy.db"));
+        var hour = ApplicationTrafficAggregation.Hour(DateTimeOffset.UtcNow);
+        history.Append(new AppTrafficBatch(Guid.NewGuid(), 0, hour, hour.AddSeconds(1), Capability, [new(Example, hour, 1, 2)]));
+        history.Backup(snapshot);
+        File.WriteAllText(wrong, "corrupt");
+        var original = File.ReadAllBytes(file);
+        Assert.False(ApplicationTrafficHistory.CheckIntegrity(wrong).IsHealthy);
+        Assert.Throws<InvalidDataException>(() => history.Restore(wrong));
+        Assert.Equal(original, File.ReadAllBytes(file));
+
+        File.WriteAllText(file, "damaged active OLAP");
+        var recovered = history.Restore(snapshot);
+        Assert.Equal("damaged active OLAP", File.ReadAllText(recovered.PreviousDatabaseBackupPath!));
+        Assert.True(ApplicationTrafficHistory.CheckIntegrity(file).IsHealthy);
+        Assert.Equal(1, Assert.Single(await history.ReadTopAsync(new AppTrafficQuery(hour, hour.AddHours(1)))).BytesReceived);
     }
 
     [Fact]
