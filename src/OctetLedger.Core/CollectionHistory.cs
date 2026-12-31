@@ -96,7 +96,8 @@ public sealed partial class TrafficStore
         DateTimeOffset? started,
         DateTimeOffset? rawFrom,
         DateTimeOffset? last,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        SqliteTransaction? transaction = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var gaps = new List<CollectionGap>();
@@ -111,8 +112,8 @@ public sealed partial class TrafficStore
                 AND (interface_id IS NULL OR interface_id = $id);
               """;
         using var command = interfaceId is null
-            ? HistoryCommand(null, sql, ("$from", FormatTimestamp(fromUtc)), ("$to", FormatTimestamp(toUtc)))
-            : HistoryCommand(null, sql, ("$from", FormatTimestamp(fromUtc)), ("$to", FormatTimestamp(toUtc)), ("$id", interfaceId));
+            ? HistoryCommand(transaction, sql, ("$from", FormatTimestamp(fromUtc)), ("$to", FormatTimestamp(toUtc)))
+            : HistoryCommand(transaction, sql, ("$from", FormatTimestamp(fromUtc)), ("$to", FormatTimestamp(toUtc)), ("$id", interfaceId));
         using var registration = cancellationToken.Register(static state => ((SqliteCommand)state!).Cancel(), command);
         try
         {

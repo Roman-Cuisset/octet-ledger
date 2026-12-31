@@ -31,7 +31,7 @@ public sealed record AppTrafficCoverageSummary(
     long? ReportedEventsLost, long OverflowObservations);
 
 /// <summary>Optional application history. The interface history and its SQLite v7 schema are independent.</summary>
-public sealed class ApplicationTrafficHistory
+public sealed partial class ApplicationTrafficHistory
 {
     private const int ApplicationId = 0x4F4C4150; // OLAP
     private const int SchemaVersion = 1;
@@ -278,14 +278,9 @@ public sealed class ApplicationTrafficHistory
             cancellationToken.ThrowIfCancellationRequested();
             using var connection = OpenRead();
             var legacy = "";
-            if (File.Exists(legacyPath))
+            if (AttachLegacy(connection))
             {
-                using var attach = Command(connection, "ATTACH DATABASE $file AS legacy;");
-                Add(attach, ("$file", new Uri(legacyPath).AbsoluteUri + "?mode=ro"));
-                attach.ExecuteNonQuery();
-                using var check = Command(connection, "SELECT 1 FROM legacy.sqlite_schema WHERE name = 'application_traffic_hour' AND type = 'table';");
-                if (check.ExecuteScalar() is not null)
-                    legacy = """
+                legacy = """
                         UNION ALL
                         SELECT 'legacy:' || process_name, process_name, 4, NULL, 'windows-etw-legacy', 1,
                                bytes_received, bytes_sent, unixepoch(substr(hour_utc, 1, 19))

@@ -223,7 +223,11 @@ public sealed partial class TrafficStore
         DateTimeOffset fromUtc,
         DateTimeOffset toUtc,
         string? interfaceId = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ReadUnmeasuredPeriods(fromUtc, toUtc, interfaceId, null, cancellationToken);
+
+    private CollectionGap[] ReadUnmeasuredPeriods(DateTimeOffset fromUtc, DateTimeOffset toUtc,
+        string? interfaceId, SqliteTransaction? transaction, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(toUtc, fromUtc);
         cancellationToken.ThrowIfCancellationRequested();
@@ -231,7 +235,7 @@ public sealed partial class TrafficStore
         DateTimeOffset? started = null;
         DateTimeOffset? last = null;
         DateTimeOffset? rawFrom = null;
-        using (var state = HistoryCommand(null, "SELECT tracking_started_utc, last_success_utc, raw_history_from_utc FROM collection_state WHERE id = 1;"))
+        using (var state = HistoryCommand(transaction, "SELECT tracking_started_utc, last_success_utc, raw_history_from_utc FROM collection_state WHERE id = 1;"))
         using (var reader = state.ExecuteReader())
         {
             if (reader.Read())
@@ -242,7 +246,7 @@ public sealed partial class TrafficStore
             }
         }
 
-        return ReadStoredGaps(fromUtc, toUtc, interfaceId, started, rawFrom, last, cancellationToken);
+        return ReadStoredGaps(fromUtc, toUtc, interfaceId, started, rawFrom, last, cancellationToken, transaction);
     }
 
     /// <summary>Reads traffic buckets matching the bounded filter, with explicit cancellation support.</summary>
@@ -859,7 +863,8 @@ public sealed partial class TrafficStore
             isArchive);
     }
 
-    private Dictionary<long, AdapterMetadata> ResolveAdapters(IReadOnlyList<string>? interfaceIds, out List<long> matchedKeys)
+    private Dictionary<long, AdapterMetadata> ResolveAdapters(IReadOnlyList<string>? interfaceIds, out List<long> matchedKeys,
+        SqliteTransaction? transaction = null, bool idsOnly = false)
     {
         var map = new Dictionary<long, AdapterMetadata>();
         matchedKeys = [];
@@ -868,6 +873,7 @@ public sealed partial class TrafficStore
             : null;
 
         using var cmd = connection.CreateCommand();
+        cmd.Transaction = transaction;
         cmd.CommandText = "SELECT adapter_key, interface_id, name, description, type FROM adapter_state;";
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
@@ -876,7 +882,7 @@ public sealed partial class TrafficStore
             var id = reader.GetString(1);
             var name = reader.GetString(2);
             map[key] = new AdapterMetadata(id, name, reader.GetString(3), reader.GetString(4));
-            if (filterSet is not null && (filterSet.Contains(id) || filterSet.Contains(name)))
+            if (filterSet is not null && (filterSet.Contains(id) || (!idsOnly && filterSet.Contains(name))))
                 matchedKeys.Add(key);
         }
         return map;
