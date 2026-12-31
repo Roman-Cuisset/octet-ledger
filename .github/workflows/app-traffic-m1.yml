@@ -1,0 +1,51 @@
+name: Application traffic M1 probes
+
+on:
+  push:
+    branches: [feat/v0.16.0-m1]
+    paths:
+      - '.github/workflows/app-traffic-m1.yml'
+      - 'scripts/probe-app-traffic.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-counters:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04-arm
+            tcp: ipv6
+            udp: false
+            executable: octetledger
+          - runner: macos-15-intel
+            tcp: ipv4
+            udp: true
+            executable: octetledger
+          - runner: macos-15
+            tcp: ipv6
+            udp: true
+            executable: octetledger
+          - runner: windows-latest
+            tcp: ipv6
+            udp: true
+            executable: octetledger.exe
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Build CLI
+        run: dotnet build src/OctetLedger.Cli --configuration Release
+      - name: Probe native TCP capture
+        shell: bash
+        run: python3 scripts/probe-app-traffic.py src/OctetLedger.Cli/bin/Release/net10.0/${{ matrix.executable }} --family ${{ matrix.tcp }}
+      - name: Probe native UDP capture
+        if: matrix.udp
+        shell: bash
+        run: python3 scripts/probe-app-traffic.py src/OctetLedger.Cli/bin/Release/net10.0/${{ matrix.executable }} --protocol udp --family ${{ matrix.tcp }}
