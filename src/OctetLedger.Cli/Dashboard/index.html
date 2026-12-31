@@ -121,7 +121,9 @@
     <p id="app-load" class="app-note" role="status"></p>
     <div class="scr app-scroll" role="region" aria-label="Application traffic" tabindex="0">
       <table class="app-table"><thead><tr>
-        <th scope="col">Application</th><th scope="col" class="n">Received</th><th scope="col" class="n">Sent</th>
+        <th scope="col">Application</th>
+        <th scope="col" class="n" aria-label="Received"><span class="app-full-label">Received</span><span class="app-compact-label" aria-hidden="true">RX</span></th>
+        <th scope="col" class="n" aria-label="Sent"><span class="app-full-label">Sent</span><span class="app-compact-label" aria-hidden="true">TX</span></th>
         <th scope="col" class="n">Recent RX / TX</th>
       </tr></thead><tbody id="app-rows"></tbody></table>
     </div>

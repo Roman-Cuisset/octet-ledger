@@ -167,6 +167,7 @@ details table th{background:var(--s1)}
 .app-table{min-width:31rem}
 .app-table th[scope=row]{text-transform:none;letter-spacing:normal;font-weight:600;border-bottom:1px solid var(--bd2)}
 .app-table small{display:block;font-weight:400}
+.app-compact-label{display:none}
 .app-scroll{max-width:100%}
 .app-pagination,.app-history-header{display:flex;justify-content:space-between;gap:10px;align-items:center}
 #app-history{border-top:1px solid var(--bd);padding-top:12px;min-width:0}
@@ -183,4 +184,8 @@ details table th{background:var(--s1)}
   .app-table th,.app-table td{padding:8px 4px;white-space:normal;overflow-wrap:anywhere}
   .app-table thead th{font-size:.65rem;letter-spacing:0;overflow-wrap:normal}
   .app-table small{line-height:1.35}
+}
+@media(max-width:360px){
+  .app-full-label{display:none}
+  .app-compact-label{display:inline}
 }

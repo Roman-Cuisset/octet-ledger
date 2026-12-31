@@ -135,7 +135,10 @@ internal static class DashboardCommand
         var applications = await history.ReadTopAsync(query);
         var hours = identity is null ? [] : await history.ReadPeriodsAsync(query with
         {
-            Count = 100, Offset = 0, Search = null, ApplicationId = identity
+            Count = 100,
+            Offset = 0,
+            Search = null,
+            ApplicationId = identity
         });
         var control = new ApplicationTrafficControl();
         var active = control.IsRunning;
@@ -144,8 +147,14 @@ internal static class DashboardCommand
         var latest = await history.ReadCoverageAsync(DateTimeOffset.UnixEpoch, to.AddSeconds(1), 1);
         return JsonSerializer.SerializeToUtf8Bytes(new
         {
-            schemaVersion = 1, active, coverage, latest = latest.Count == 0 ? null : latest[0], hours, rates,
-            applications = applications.Take(25), hasNext = applications.Count > 25,
+            schemaVersion = 1,
+            active,
+            coverage,
+            latest = latest.Count == 0 ? null : latest[0],
+            hours,
+            rates,
+            applications = applications.Take(25),
+            hasNext = applications.Count > 25,
             capability = ApplicationTrafficProviders.ForCurrentPlatform().GetAvailability()
         }, ApplicationTrafficCommand.Json);
     }

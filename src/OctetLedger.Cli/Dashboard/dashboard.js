@@ -392,6 +392,8 @@ fetch('/api/data').then(async r=>{if(!r.ok)throw new Error(await r.text());retur
   };
   let offset = 0, selected = null, lastButton = null, request = null;
   let loaded = false, refresh = null;
+  const readFilters = () => ({days: get('app-days').value, sort: get('app-sort').value, search: get('app-search').value});
+  let filters = readFilters();
 
   const placeholder = (body, message) => {
     const row = node('tr', '');
@@ -471,24 +473,25 @@ fetch('/api/data').then(async r=>{if(!r.ok)throw new Error(await r.text());retur
     }
   }
 
-  async function load(updateTable = true) {
+  async function load(updateTable = true, announce = updateTable) {
     if (request) request.abort();
     const current = new AbortController();
     request = current;
-    const params = new URLSearchParams({
-      days: get('app-days').value, sort: get('app-sort').value, search: get('app-search').value, offset: String(offset)
-    });
+    const params = new URLSearchParams({...filters, offset: String(offset)});
     if (selected) params.set('id', selected.id);
-    if (updateTable) get('app-load').textContent = 'Loading application traffic…';
+    if (announce) get('app-load').textContent = 'Loading application traffic…';
     try {
       const response = await fetch('/api/applications?' + params.toString(), {signal: current.signal});
       if (!response.ok) throw new Error('Application history is unavailable.');
       const data = await response.json();
       if (current.signal.aborted) return;
       render(data, updateTable);
-      if (updateTable) get('app-load').textContent = data.applications.length
-        ? 'Showing ' + (offset + 1) + '–' + (offset + data.applications.length) + '. Periods use UTC hours.'
-        : '';
+      if (updateTable) {
+        const summary = data.applications.length
+          ? 'Showing ' + (offset + 1) + '–' + (offset + data.applications.length) + '. Periods use UTC hours.'
+          : '';
+        if (summary !== get('app-load').textContent) get('app-load').textContent = summary;
+      }
       loaded = true;
     } catch (error) {
       if (!current.signal.aborted) get('app-load').textContent = 'Application history is unavailable.';
@@ -497,7 +500,12 @@ fetch('/api/data').then(async r=>{if(!r.ok)throw new Error(await r.text());retur
     }
   }
 
-  get('app-filters').addEventListener('submit', event => { event.preventDefault(); offset = 0; load(); });
+  get('app-filters').addEventListener('submit', event => {
+    event.preventDefault();
+    filters = readFilters();
+    offset = 0;
+    load();
+  });
   get('app-previous').addEventListener('click', () => { offset = Math.max(0, offset - 25); load(); });
   get('app-next').addEventListener('click', () => { offset += 25; load(); });
   get('app-close').addEventListener('click', () => {
@@ -510,7 +518,9 @@ fetch('/api/data').then(async r=>{if(!r.ok)throw new Error(await r.text());retur
     clearInterval(refresh);
     if (section.open) {
       load();
-      refresh = setInterval(() => { if (loaded && !request) load(false); }, 10000);
+      refresh = setInterval(() => {
+        if (loaded && !request) load(!get('app-rows').contains(document.activeElement), false);
+      }, 10000);
     } else {
       request?.abort();
     }
