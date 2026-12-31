@@ -919,8 +919,9 @@ public static class CollectorTaskManager
         {
             if (process.HasExited || !string.Equals(process.ProcessName, "octetledger", StringComparison.OrdinalIgnoreCase))
                 return false;
-            if (string.IsNullOrWhiteSpace(expectedExecutable) ||
-                !AreSameExecutablePath(process.MainModule?.FileName ?? "", expectedExecutable))
+            var image = OperatingSystem.IsWindows() ? WindowsProcessImage.ReadPath(process) : process.MainModule?.FileName;
+            if (string.IsNullOrWhiteSpace(expectedExecutable) || image is null ||
+                !AreSameExecutablePath(image, expectedExecutable))
                 return false;
 
             if (identity.Length == 3)
