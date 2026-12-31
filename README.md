@@ -24,8 +24,9 @@ hourly, daily, monthly, budget, comparison, and dashboard views. Its shared, ver
 | Reporting | CLI, JSON, CSV, budgets, comparisons, and a local dashboard |
 | Recovery | Integrity checks, automatic backups, safe updates, and rollback |
 
-The normal collector reads interface counters. Application measurements run during an explicitly
-started capture and use Windows ETW, Linux TCP socket counters, or macOS nettop.
+The interface collector reads interface counters. Per-application monitoring is opt-in and runs
+in the foreground. Windows uses ETW, Linux samples observable TCP sockets, and macOS samples
+process traffic with nettop. Coverage and permissions vary by platform.
 
 ## Quick start
 
@@ -98,12 +99,13 @@ See [docs/unix-install.md](docs/unix-install.md) for complete verification, inst
 
 ### Shared Engine (`OctetLedger.Core`)
 
-`OctetLedger.Core` (MIT license) is packaged alongside each release as `OctetLedger.Core.<version>.nupkg`
-(single dependency: `Microsoft.Data.Sqlite` 10.0.16, SQLite schema v7 with compact storage and
-additive shared query APIs). Downstream applications (including GPL-3.0 projects such as Octelyo) can
-consume an exact version via a pinned Git submodule or the local `.nupkg` while keeping `LICENSE` and
-copyright notices intact. See [docs/architecture-v0.14.0.md](docs/architecture-v0.14.0.md) and
-[docs/octelyo-integration-v0.14.0.md](docs/octelyo-integration-v0.14.0.md).
+`OctetLedger.Core` is available as a .NET 10 package from GitHub Releases. Version 0.16.0 depends
+on `Microsoft.Data.Sqlite` 10.0.16 and `Microsoft.Diagnostics.Tracing.TraceEvent` 3.2.6. The shared
+engine uses separate SQLite databases for interface history (OLDG v7) and new application history
+(OLAP v1). Downstream applications can pin the source revision or consume the versioned local
+`.nupkg`. Keep the MIT license and copyright notice. See the
+[architecture reference](docs/architecture-v0.16.0.md) and
+[Octelyo integration guide](docs/octelyo-integration-v0.16.0.md).
 
 ## How to read the numbers
 
@@ -435,11 +437,8 @@ See the full [Privacy Policy](PRIVACY.md).
 
 ## Roadmap
 
-See the official [OctetLedger Roadmap (v0.13.0 to v1.0.0)](docs/ROADMAP.md) for the current
-stable release baseline (v0.15.0), active milestone (v0.16.0 per-application network monitoring),
-versioning policy, permanent
-priorities, and architectural constraints. See [docs/FUNCTIONAL_PARITY.md](docs/FUNCTIONAL_PARITY.md)
-for the cross-platform feature matrix.
+See the [roadmap](docs/ROADMAP.md) for release status, planned milestones, and versioning policy.
+The [functional parity matrix](docs/FUNCTIONAL_PARITY.md) tracks platform coverage and qualification.
 
 ## License
 

@@ -25,9 +25,9 @@ This document is the permanent reference for **OctetLedger** functional parity a
 | **D** | Deferred to a planned future release (not missing permanently; see roadmap version) |
 | **N/A** | Not applicable for a demonstrated technical/OS reason |
 
-### v0.16.0 M2 candidate application traffic
+### v0.16.0 application traffic and upgrade qualification
 
-Candidate source `1fda60fda7a07863fea7602f1d41346dfc5787aa`. The detailed tables below remain the published v0.15.0 baseline. Native qualification used self-contained candidate archives, ten concurrent IPv4 TCP workloads and separate IPv6 and UDP probes as applicable. [Main run](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52965129831) · [Linux ARM64](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52965760536) · [Apple Silicon](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/53001149212/job/164107408275).
+Qualified source `1fda60fda7a07863fea7602f1d41346dfc5787aa`. The detailed tables below describe the v0.15.0 baseline. Native qualification used the exact self-contained v0.16.0 archives, ten concurrent IPv4 TCP workloads and separate IPv6 and UDP probes as applicable. [Main run](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52965129831) · [Linux ARM64](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52965760536) · [Linux ARM64 browser tests](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52967976839) · [Apple Silicon](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/53001149212/job/164107408275).
 
 | Capability | win-x64 | win-arm64 | linux-x64 | linux-arm64 | osx-x64 | osx-arm64 |
 |---|---|---|---|---|---|---|
@@ -224,7 +224,7 @@ The targeted Apple Silicon run used macOS 15.8.3 with an ARM64 OS and process. R
 
 ## Remaining Exceptions and Documented Limitations
 
-1. **Per-application traffic capture (`apps monitor`)**: See the v0.16.0 candidate matrix above for observed protocol coverage, permissions, and limitations. The published v0.15.0 baseline supports ETW capture on Windows.
+1. **Per-application traffic capture (`apps monitor`)**: See the v0.16.0 matrix above for observed protocol coverage, permissions, and limitations. The v0.15.0 baseline supports ETW capture on Windows.
 2. **Real OS reboot and user re-login (Linux `systemd --user` & macOS `launchd`)**: Ephemeral GitHub-hosted runners cannot execute real reboots or interactive logout/login cycles. Unit/plist registration, autostart enablement, `restart`, `stop`, `start`, duplicate exit `3`, `TMPDIR` isolation, and `kill -9` crash recovery **were** qualified natively.
 3. **macOS physical `en0` >4 GiB rollover**: **4.08 GiB live continuity was qualified on `lo0` loopback** on both macOS 15 Intel and Apple Silicon (`netstat -ibn -I lo0` exact delta match). Physical `en0` rollover remains unverified in CI (~111 MiB transferred); 1 KiB quantization may apply depending on OS policy.
 4. **Power-loss durability vs atomic rename**: `Flush(flushToDisk: true)` and POSIX `fsync(dirfd)` harden transaction journals and replacements, but true power-cut testing on physical hardware was not performed.

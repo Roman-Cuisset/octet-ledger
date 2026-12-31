@@ -257,7 +257,7 @@ See [docs/FUNCTIONAL_PARITY.md](FUNCTIONAL_PARITY.md) for the permanent cross-pl
 
 ### v0.16.0 — Per-application network monitoring
 
-**Status**: M2 candidate verified on six native targets, with all seven archives verified. See the [functional parity matrix](FUNCTIONAL_PARITY.md) for native evidence and remaining platform limits.
+**Status**: Qualified on six native targets. The seven distribution packages have verified SHA-256 checksums. See the [functional parity matrix](FUNCTIONAL_PARITY.md) for evidence and platform limits.
 
 **Objective**: Provide opt-in application traffic attribution in the shared engine.
 

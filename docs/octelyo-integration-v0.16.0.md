@@ -1,6 +1,6 @@
 # Integrating OctetLedger.Core v0.16.0 with Octelyo
 
-Pin the selected Core revision in the existing dependency checkout for development qualification. Use the versioned Core package once an authorized v0.16.0 package is available. Retain the MIT copyright and license notice. Octelyo keeps its own collector, GUI, data directory, settings and GPL-3.0 licensing.
+Pin `OctetLedger.Core` to version 0.16.0. Download the `.nupkg` and its `.sha256` from the corresponding GitHub Release, verify the checksum, then place the package in a configured local NuGet source. The package targets .NET 10 and depends on `Microsoft.Data.Sqlite` 10.0.16 and `Microsoft.Diagnostics.Tracing.TraceEvent` 3.2.6. Source-based integration can pin the qualified commit `1fda60fda7a07863fea7602f1d41346dfc5787aa`. Retain the MIT license and 2026–2027 copyright notice. Octelyo keeps its own collector, GUI, data directory, settings and GPL-3.0 licensing.
 
 ## Discover and run the capture
 

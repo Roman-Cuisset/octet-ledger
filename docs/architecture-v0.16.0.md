@@ -43,6 +43,8 @@ The optional `octetledger-apps.db` stores new application volumes. Its app-speci
 
 `database backup-profile` makes two independently consistent SQLite snapshots when both files exist. It stages the directory and moves it into place only after validation. Ordinary `database backup`, export, and automatic backups cover the v7 database. The `apps database` commands check, back up, and restore OLAP alone. Application restoration uses the capture lock and keeps the previous file. New Unix OLAP files and standalone application snapshots are created with permission mode `0600`.
 
+Keep both snapshots for a complete profile restore. Preserve the OLAP file during a downgrade to v0.15.0 so a later upgrade can reopen application history.
+
 An application table interns metadata. Each volume row is keyed by application, mechanism, scope and UTC hour. A capture batch table records coverage, with a unique capture ID and sequence to prevent duplicate writes on retry. No packet event is written into SQLite. There is no automatic compaction or deletion. Use a consistent `Backup` before explicit `PruneBefore`. An archive can be opened as a history source. Reinstalling or rolling back the CLI preserves the two histories in their data directory unless the operator requests a data purge.
 
 The sidecar uses an ordinary SQLite transaction for a publication. During interruption or insufficient disk space the current transaction rolls back. Batches committed before the error remain readable. Reopen before retrying with the same batch ID. A hard termination can lose the uncommitted interval. Use SQLite's backup API for a live snapshot rather than copying its database while it is being written.
@@ -51,4 +53,4 @@ The sidecar uses an ordinary SQLite transaction for a publication. During interr
 
 Process names and executable paths are local data. The collectors publish process identity, time, quality and byte counts only. They do not publish packet payloads, endpoints, DNS requests or process command lines. The Applications dashboard uses the existing loopback origin checks and assigns metadata through DOM text nodes.
 
-OctetLedger and Core remain MIT. Octelyo remains GPL-3.0. The local Octelyo M4 Windows engine uses a separate manifested ETW provider, P/Invoke ABI validation, session lifecycle and loss markers. Its collector file history records Roman Cuisset as the author of `230c09a` and `33ed606`. Git authorship does not establish MIT redistribution rights. No Octelyo code was transferred. See [the Core integration guide](octelyo-integration-v0.16.0.md).
+OctetLedger and Core are licensed under MIT, copyright 2026–2027 Roman Cuisset. Octelyo retains its GPL-3.0 licensing and can consume the shared engine through Core's public APIs. See [the Core integration guide](octelyo-integration-v0.16.0.md).

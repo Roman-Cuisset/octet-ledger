@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.16.0 — Application traffic (release candidate)
+## 0.16.0 — Per-Application Network Monitoring
+
+The release packages were qualified natively on Windows, Linux, and macOS, each on x64 and ARM64.
+The retained results include 2,166 passes, eight Windows-only skips on Unix, and zero failures.
+See the [release notes](docs/release-notes/v0.16.0.md) for provider limits and backup instructions.
 
 - Move opt-in Windows ETW capture into Core and add partial Linux TCP socket diagnostics and macOS nettop providers.
 - Preserve application identity, separate measurement scopes, and expose coverage, event losses, missing data and capture control through shared APIs.
