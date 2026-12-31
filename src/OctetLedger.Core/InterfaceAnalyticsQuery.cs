@@ -59,36 +59,42 @@ public sealed partial class TrafficStore
             if (bin is { } index) result.Bins[index].Add(volume, seconds, archive, key);
         }
 
-        connection.CreateFunction("analytics_bin", (long epoch) => BinAt(epoch), isDeterministic: true);
-        try
+        // Each SQL group must divide every internal boundary. This keeps half-hour and
+        // quarter-hour zones exact without a managed callback for every SQLite row.
+        var divisor = 86_400L;
+        foreach (var epoch in boundary.Skip(1).SkipLast(1))
         {
-            Read($"SELECT adapter_key, analytics_bin(minute_epoch), {AnalyticsSums}, SUM(interval_seconds) " +
-                $"FROM traffic_minute {BuildRangeWhere("minute_epoch", start, end, keyFilter)} GROUP BY 1, 2",
-                start, end, reader => Add(reader.GetInt64(0), reader.GetInt32(1),
-                    ReadAnalyticsVolume(reader, 2), reader.GetDouble(6), false));
-
-            if (start < end)
-            {
-                Read("SELECT adapter_key, start_minute_epoch, end_minute_epoch, interval_count, total_interval_seconds " +
-                    $"FROM traffic_zero_span {BuildZeroRangeWhere(start, end, keyFilter)}", start, end, reader =>
-                    {
-                        var key = reader.GetInt64(0);
-                        var originalStart = reader.GetInt64(1);
-                        var originalEnd = reader.GetInt64(2);
-                        var secondsPerMinute = reader.GetDouble(4) / reader.GetInt64(3);
-                        var cursor = Math.Max(originalStart, start);
-                        var limit = Math.Min(originalEnd + 60, end);
-                        while (cursor < limit)
-                        {
-                            var bin = BinAt(cursor);
-                            var next = Math.Min(limit, boundary[bin + 1]);
-                            Add(key, bin, default, (next - cursor) / 60 * secondsPerMinute, false);
-                            cursor = next;
-                        }
-                    });
-            }
+            var left = divisor;
+            var right = Math.Abs(epoch % divisor);
+            while (right != 0) (left, right) = (right, left % right);
+            divisor = left;
         }
-        finally { connection.CreateFunction<long, int>("analytics_bin", null); }
+        Read($"SELECT adapter_key, minute_epoch - ((minute_epoch % {divisor} + {divisor}) % {divisor}), " +
+            $"{AnalyticsSums}, SUM(interval_seconds) " +
+            $"FROM traffic_minute {BuildRangeWhere("minute_epoch", start, end, keyFilter)} GROUP BY 1, 2",
+            start, end, reader => Add(reader.GetInt64(0), BinAt(reader.GetInt64(1)),
+                ReadAnalyticsVolume(reader, 2), reader.GetDouble(6), false));
+
+        if (start < end)
+        {
+            Read("SELECT adapter_key, start_minute_epoch, end_minute_epoch, interval_count, total_interval_seconds " +
+                $"FROM traffic_zero_span {BuildZeroRangeWhere(start, end, keyFilter)}", start, end, reader =>
+                {
+                    var key = reader.GetInt64(0);
+                    var originalStart = reader.GetInt64(1);
+                    var originalEnd = reader.GetInt64(2);
+                    var secondsPerMinute = reader.GetDouble(4) / reader.GetInt64(3);
+                    var cursor = Math.Max(originalStart, start);
+                    var limit = Math.Min(originalEnd + 60, end);
+                    while (cursor < limit)
+                    {
+                        var bin = BinAt(cursor);
+                        var next = Math.Min(limit, boundary[bin + 1]);
+                        Add(key, bin, default, (next - cursor) / 60 * secondsPerMinute, false);
+                        cursor = next;
+                    }
+                });
+        }
 
         var archiveFrom = period.Start.AddDays(-2).ToUnixTimeSeconds();
         var archiveTo = period.End.ToUnixTimeSeconds() + 1;

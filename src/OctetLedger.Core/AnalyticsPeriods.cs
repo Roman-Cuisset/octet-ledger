@@ -11,6 +11,7 @@ public enum AnalyticsComparisonMode { Elapsed, Full }
 public sealed record AnalyticsPeriod(DateTimeOffset Start, DateTimeOffset End, TimeZoneInfo TimeZone)
 {
     public TimeSpan Duration => End - Start;
+    public string DisplayTimeZoneId => TimeZoneInfo.TryConvertWindowsIdToIanaId(TimeZone.Id, out var id) ? id : TimeZone.Id;
 
     internal void Validate()
     {

@@ -60,6 +60,10 @@ public sealed record AnalyticsRanking(string Identity, string Name, AnalyticsVol
     string? Mechanism = null, AppTrafficScope? ApplicationScope = null, TrafficApplicationKind? ApplicationKind = null,
     decimal? ShareOfObservedTotal = null);
 
+/// <summary>Application shares use the observed total of each separate accounting mechanism and scope.</summary>
+public sealed record ApplicationAnalyticsRankingPage(
+    IReadOnlyList<AnalyticsRanking> Items, bool HasMore, AppTrafficCoverageSummary Coverage);
+
 public sealed record AnalyticsDistribution(
     int ValidIntervals, decimal? MeanPerValidInterval, decimal? Minimum, decimal? Maximum,
     decimal? Median, decimal? Percentile95);
