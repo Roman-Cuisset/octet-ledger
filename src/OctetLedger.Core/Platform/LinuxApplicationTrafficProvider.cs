@@ -225,7 +225,7 @@ internal static class LinuxTcpSocketCounters
             }
             throw new TimeoutException("TCP socket counter dump timed out.");
         }
-        finally { close(fd); }
+        finally { _ = close(fd); }
     }
 
     internal static bool Parse(ReadOnlySpan<byte> data, Dictionary<ulong, LinuxSocketCounter> rows)

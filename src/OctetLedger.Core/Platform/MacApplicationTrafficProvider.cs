@@ -31,7 +31,7 @@ internal sealed class MacApplicationTrafficProvider : IApplicationTrafficCapture
         start.Environment["LC_ALL"] = "C";
 
         using var process = Process.Start(start) ?? throw new IOException("Could not start the system nettop command.");
-        var stderr = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
+        var stderr = process.StandardError.BaseStream.CopyToAsync(Stream.Null, CancellationToken.None);
         var captureId = Guid.NewGuid();
         var sequence = 0;
         var captureStarted = DateTimeOffset.UtcNow;
@@ -108,7 +108,7 @@ internal sealed class MacApplicationTrafficProvider : IApplicationTrafficCapture
         {
             try { if (!process.HasExited) process.Kill(); }
             catch (InvalidOperationException) { }
-            await process.WaitForExitAsync().ConfigureAwait(false);
+            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
             await stderr.ConfigureAwait(false);
         }
 
