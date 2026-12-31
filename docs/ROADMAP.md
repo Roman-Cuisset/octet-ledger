@@ -7,7 +7,7 @@ This document defines the official roadmap for **OctetLedger** from **v0.13.0** 
 It serves as the single reference for planned scope, versioning policy, permanent priorities, architectural constraints, and development organization. Planned features described here are **not yet available** unless explicitly marked as released.
 
 - **Official repository**: <https://github.com/Roman-Cuisset/octet-ledger>
-- **Current stable release**: [v0.15.0](https://github.com/Roman-Cuisset/octet-ledger/releases/tag/v0.15.0) (qualified commit `ffbc56e`, released December 30, 2026)
+- **Current stable release**: [v0.16.0](https://github.com/Roman-Cuisset/octet-ledger/releases/tag/v0.16.0) (qualified commit `1fda60f`, released December 31, 2026)
 
 ## 2. Project Vision
 
@@ -48,7 +48,7 @@ It maintains a distinct, focused identity:
 | [v0.13.0](#v0130--cross-platform-foundation) | Cross-platform foundation | Released (December 24, 2026) |
 | [v0.14.0](#v0140--network-engine-reliability-storage-efficiency-and-query-apis) | Network engine reliability, storage efficiency, and query APIs | Released (December 29, 2026) |
 | [v0.15.0](#v0150--native-platform-integration-and-full-functional-parity) | Native platform integration and full functional parity | Released (December 30, 2026) |
-| [v0.16.0](#v0160--per-application-network-monitoring) | Per-application network monitoring | M2 candidate qualified on six native targets |
+| [v0.16.0](#v0160--per-application-network-monitoring) | Per-application network monitoring | Released (December 31, 2026) |
 | [v0.17.0](#v0170--advanced-statistics-and-analytics) | Advanced statistics and analytics | Planned |
 | [v0.18.0](#v0180--performance-and-distribution) | Performance and distribution | Planned |
 | [v0.19.0](#v0190--stability-and-10-readiness) | Stability and 1.0 readiness | Planned |
@@ -257,7 +257,7 @@ See [docs/FUNCTIONAL_PARITY.md](FUNCTIONAL_PARITY.md) for the permanent cross-pl
 
 ### v0.16.0 — Per-application network monitoring
 
-**Status**: Qualified on six native targets. The seven distribution packages have verified SHA-256 checksums. See the [functional parity matrix](FUNCTIONAL_PARITY.md) for evidence and platform limits.
+**Status**: [Released on December 31, 2026](https://github.com/Roman-Cuisset/octet-ledger/releases/tag/v0.16.0). The seven distribution packages have verified SHA-256 checksums. See the [functional parity matrix](FUNCTIONAL_PARITY.md) for native evidence and platform limits.
 
 **Objective**: Provide opt-in application traffic attribution in the shared engine.
 
