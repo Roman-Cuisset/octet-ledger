@@ -367,3 +367,151 @@ fetch('/api/data').then(async r=>{if(!r.ok)throw new Error(await r.text());retur
   el('meta').textContent=(rows.length?'':'No measured traffic. ')+interfaceScope+' \u00B7 '+timeZone;
   el('ft').textContent='OctetLedger \u00B7 '+timeZone+' \u00B7 Generated '+T(generatedAt);
 }).catch(e=>{el('meta').textContent='Error: '+e.message;el('state').textContent='Unavailable';el('dot').className='dot err'});
+{
+  const section = document.getElementById('applications');
+  const get = id => document.getElementById(id);
+  const node = (tag, value, className) => {
+    const element = document.createElement(tag);
+    element.textContent = value;
+    if (className) element.className = className;
+    return element;
+  };
+  const size = value => {
+    if (value === null || value === undefined) return '—';
+    let unit = 0;
+    const labels = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+    while (value >= 1024 && unit < labels.length - 1) {
+      value /= 1024;
+      unit++;
+    }
+    return value.toLocaleString(undefined, {maximumFractionDigits: unit ? 1 : 0}) + ' ' + labels[unit];
+  };
+  const kinds = {
+    executable: 'Executable', processInstance: 'Process instance', system: 'System',
+    unattributed: 'Unattributed', legacyName: 'Historical name'
+  };
+  let offset = 0, selected = null, lastButton = null, request = null;
+  let loaded = false, refresh = null;
+
+  const placeholder = (body, message) => {
+    const row = node('tr', '');
+    const cell = node('td', message, 'app-note');
+    cell.colSpan = 4;
+    row.append(cell);
+    body.replaceChildren(row);
+  };
+
+  function render(data, updateTable) {
+    const last = data.latest;
+    const mechanism = data.capability.platformMechanism;
+    const state = data.active ? 'Capture active' : 'Capture inactive';
+    get('app-state').textContent = state + ' · ' + mechanism;
+    get('app-capability').textContent = [data.capability.limitations, data.capability.requiredPrivileges].filter(Boolean).join(' ');
+    const coverage = data.coverage;
+    get('app-coverage').textContent = coverage.measuredIntervals
+      ? coverage.measuredIntervals.toLocaleString() + ' measured intervals'
+      : 'No measured intervals in this period';
+    const issues = [];
+    if (coverage.interruptedIntervals) issues.push(coverage.interruptedIntervals + ' interrupted intervals');
+    if (coverage.unavailableIntervals) issues.push(coverage.unavailableIntervals + ' intervals without measurements');
+    if (coverage.reportedEventsLost !== null) issues.push(coverage.reportedEventsLost + ' reported events lost');
+    if (coverage.overflowObservations) issues.push(coverage.overflowObservations + ' overflow or unreadable observations');
+    if (last?.interruption) issues.push(last.interruption);
+    if (!issues.length && coverage.measuredIntervals) issues.push('Event loss count unavailable');
+    get('app-issues').textContent = issues.join(' · ');
+
+    const rates = new Map(data.rates.map(rate => [rate.application.id, rate]));
+    const body = get('app-rows');
+    if (updateTable) {
+      if (data.applications.length === 0) placeholder(body, 'No application volumes recorded for this selection.');
+      else body.replaceChildren(...data.applications.map(row => {
+        const application = row.application;
+        const tr = node('tr', '');
+        const cell = node('th', '');
+        cell.scope = 'row';
+        const button = node('button', application.name, 'app-link');
+        button.type = 'button';
+        button.title = application.executablePath || application.name;
+        button.addEventListener('click', () => {
+          selected = application;
+          lastButton = button;
+          get('app-history').hidden = false;
+          get('app-history-title').textContent = application.name + ' history';
+          placeholder(get('app-hours'), 'Loading history…');
+          get('app-history-title').focus();
+          load(false);
+        });
+        cell.append(button, node('small', (kinds[application.kind] || application.kind) + ' · ' + row.mechanism, 'app-note'));
+        const recent = node('td', '', 'n');
+        recent.dataset.application = application.id;
+        recent.dataset.mechanism = row.mechanism;
+        tr.append(cell, node('td', size(row.bytesReceived), 'n dl'), node('td', size(row.bytesSent), 'n ul'), recent);
+        return tr;
+      }));
+      get('app-previous').disabled = offset === 0;
+      get('app-next').disabled = !data.hasNext;
+    }
+    for (const cell of body.querySelectorAll('[data-application]')) {
+      const rate = cell.dataset.mechanism === last?.mechanism ? rates.get(cell.dataset.application) : null;
+      cell.textContent = rate
+        ? size(rate.observedBytesReceivedPerSecond) + '/s · ' + size(rate.observedBytesSentPerSecond) + '/s'
+        : '—';
+    }
+    if (selected) {
+      const hours = get('app-hours');
+      if (data.hours.length === 0) placeholder(hours, 'No recorded hours for this period.');
+      else hours.replaceChildren(...data.hours.map(hour => {
+        const tr = node('tr', '');
+        tr.append(node('td', hour.hourUtc.slice(0, 16).replace('T', ' ')),
+          node('td', size(hour.bytesReceived), 'n dl'), node('td', size(hour.bytesSent), 'n ul'), node('td', hour.mechanism));
+        return tr;
+      }));
+    }
+  }
+
+  async function load(updateTable = true) {
+    if (request) request.abort();
+    const current = new AbortController();
+    request = current;
+    const params = new URLSearchParams({
+      days: get('app-days').value, sort: get('app-sort').value, search: get('app-search').value, offset: String(offset)
+    });
+    if (selected) params.set('id', selected.id);
+    if (updateTable) get('app-load').textContent = 'Loading application traffic…';
+    try {
+      const response = await fetch('/api/applications?' + params.toString(), {signal: current.signal});
+      if (!response.ok) throw new Error('Application history is unavailable.');
+      const data = await response.json();
+      if (current.signal.aborted) return;
+      render(data, updateTable);
+      if (updateTable) get('app-load').textContent = data.applications.length
+        ? 'Showing ' + (offset + 1) + '–' + (offset + data.applications.length) + '. Periods use UTC hours.'
+        : '';
+      loaded = true;
+    } catch (error) {
+      if (!current.signal.aborted) get('app-load').textContent = 'Application history is unavailable.';
+    } finally {
+      if (request === current) request = null;
+    }
+  }
+
+  get('app-filters').addEventListener('submit', event => { event.preventDefault(); offset = 0; load(); });
+  get('app-previous').addEventListener('click', () => { offset = Math.max(0, offset - 25); load(); });
+  get('app-next').addEventListener('click', () => { offset += 25; load(); });
+  get('app-close').addEventListener('click', () => {
+    selected = null;
+    get('app-history').hidden = true;
+    if (lastButton?.isConnected) lastButton.focus();
+    else get('app-search').focus();
+  });
+  section.addEventListener('toggle', () => {
+    clearInterval(refresh);
+    if (section.open) {
+      load();
+      refresh = setInterval(() => { if (loaded && !request) load(false); }, 10000);
+    } else {
+      request?.abort();
+    }
+  });
+  if (location.hash === '#applications') section.open = true;
+}

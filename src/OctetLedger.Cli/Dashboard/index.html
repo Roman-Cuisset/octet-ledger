@@ -88,6 +88,60 @@
   <th>Day</th><th>Interface</th><th class="n">Download</th><th class="n">Upload</th><th class="n">Total</th><th>Precision</th>
 </tr></thead><tbody id="rows"></tbody></table></div>
 
+<details id="applications">
+  <summary>Applications</summary>
+  <div class="inn app-content">
+    <div class="app-overview">
+      <div>
+        <h3>Capture</h3>
+        <p id="app-state" role="status">Loading capture status…</p>
+        <p class="app-note" id="app-capability"></p>
+      </div>
+      <div>
+        <h3>Measurement coverage</h3>
+        <p id="app-coverage"></p>
+        <p class="app-note" id="app-issues"></p>
+      </div>
+    </div>
+    <form class="app-controls" id="app-filters">
+      <label for="app-search">Find an application<input id="app-search" type="search" maxlength="256" placeholder="Search by name"></label>
+      <label for="app-days">Period<select id="app-days">
+        <option value="1">Last 24 hours</option>
+        <option value="7">Last 7 days</option>
+        <option value="30" selected>Last 30 days</option>
+        <option value="90">Last 90 days</option>
+      </select></label>
+      <label for="app-sort">Sort by<select id="app-sort">
+        <option value="total">Total usage</option><option value="received">Received</option>
+        <option value="sent">Sent</option><option value="name">Application</option>
+      </select></label>
+      <button class="app-button" type="submit">Apply</button>
+    </form>
+    <p id="app-load" class="app-note" role="status"></p>
+    <div class="scr app-scroll" role="region" aria-label="Application traffic" tabindex="0">
+      <table class="app-table"><thead><tr>
+        <th scope="col">Application</th><th scope="col" class="n">Received</th><th scope="col" class="n">Sent</th>
+        <th scope="col" class="n">Recent RX / TX</th>
+      </tr></thead><tbody id="app-rows"></tbody></table>
+    </div>
+    <div class="app-pagination">
+      <button class="app-button" type="button" id="app-previous" disabled>Previous</button>
+      <button class="app-button" type="button" id="app-next" disabled>Next</button>
+    </div>
+    <section id="app-history" aria-labelledby="app-history-title" hidden>
+      <div class="app-history-header">
+        <h3 id="app-history-title" tabindex="-1"></h3>
+        <button class="app-button" type="button" id="app-close">Close history</button>
+      </div>
+      <p class="app-note">Up to 100 recorded UTC hours.</p>
+      <div class="scr app-scroll" role="region" aria-label="Hourly application history" tabindex="0">
+        <table><thead><tr><th scope="col">UTC hour</th><th scope="col" class="n">Received</th>
+          <th scope="col" class="n">Sent</th><th scope="col">Source</th></tr></thead><tbody id="app-hours"></tbody></table>
+      </div>
+    </section>
+  </div>
+</details>
+
 <details>
   <summary>Collection health<span class="cnt" id="hcnt"></span></summary>
   <div class="inn"><div class="hg" id="health"></div></div>
