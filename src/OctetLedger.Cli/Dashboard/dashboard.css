@@ -145,6 +145,8 @@ details table th{background:var(--s1)}
   .tbtn,details>summary::before{transition:none}
 }
 .app-content{display:grid;gap:14px}
+.app-nav{color:var(--blue);font-size:.85rem}
+.app-nav:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
 .app-overview{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .app-overview>div{background:var(--bg);border:1px solid var(--bd);border-radius:9px;padding:12px 14px}
 .app-content h3{color:var(--fg);font-size:.88rem;font-weight:650;margin-bottom:4px;overflow-wrap:anywhere}
@@ -163,7 +165,7 @@ details table th{background:var(--s1)}
 .app-link:hover{text-decoration:underline}
 .app-content :is(button,input,select):focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 .app-table{min-width:31rem}
-.app-table th[scope=row]{text-transform:none;letter-spacing:normal;font-weight:600}
+.app-table th[scope=row]{text-transform:none;letter-spacing:normal;font-weight:600;border-bottom:1px solid var(--bd2)}
 .app-table small{display:block;font-weight:400}
 .app-scroll{max-width:100%}
 .app-pagination,.app-history-header{display:flex;justify-content:space-between;gap:10px;align-items:center}
@@ -175,4 +177,10 @@ details table th{background:var(--s1)}
   .app-controls label:first-child{grid-column:1/-1}
   .app-controls .app-button{justify-self:start}
   .app-content{min-width:0}
+  .app-table{table-layout:fixed;min-width:0;width:100%}
+  .app-table th:first-child{width:40%}
+  .app-table th:nth-child(2),.app-table th:nth-child(3){width:19%}
+  .app-table th,.app-table td{padding:8px 4px;white-space:normal;overflow-wrap:anywhere}
+  .app-table thead th{font-size:.65rem;letter-spacing:0;overflow-wrap:normal}
+  .app-table small{line-height:1.35}
 }

@@ -437,6 +437,8 @@ fetch('/api/data').then(async r=>{if(!r.ok)throw new Error(await r.text());retur
           lastButton = button;
           get('app-history').hidden = false;
           get('app-history-title').textContent = application.name + ' history';
+          get('app-history-path').textContent = application.executablePath || '';
+          get('app-history-path').hidden = !application.executablePath;
           placeholder(get('app-hours'), 'Loading history…');
           get('app-history-title').focus();
           load(false);
@@ -513,5 +515,6 @@ fetch('/api/data').then(async r=>{if(!r.ok)throw new Error(await r.text());retur
       request?.abort();
     }
   });
+  get('app-nav').addEventListener('click', () => { section.open = true; });
   if (location.hash === '#applications') section.open = true;
 }
