@@ -335,7 +335,7 @@ jobs:
           -p:DebugType=None
           --output artifacts/${{ matrix.runtime }}
 
-      - name: Publish test-only 0.15.99 binary and run real native updater end-to-end test
+      - name: Publish test-only 0.16.99 binary and run real native updater end-to-end test
         env:
           DOTNET_CLI_UI_LANGUAGE: en-US
         run: |
@@ -343,7 +343,7 @@ jobs:
             --configuration Release \
             --runtime ${{ matrix.runtime }} \
             --self-contained true \
-            -p:Version=0.15.99 \
+            -p:Version=0.16.99 \
             -p:PublishSingleFile=true \
             -p:IncludeNativeLibrariesForSelfExtract=true \
             -p:DebugType=None \
@@ -443,7 +443,7 @@ jobs:
           -p:DebugType=None
           --output artifacts/${{ matrix.runtime }}
 
-      - name: Publish test-only 0.15.99 binary and run real native updater end-to-end test
+      - name: Publish test-only 0.16.99 binary and run real native updater end-to-end test
         env:
           DOTNET_CLI_UI_LANGUAGE: en-US
         run: |
@@ -451,7 +451,7 @@ jobs:
             --configuration Release \
             --runtime ${{ matrix.runtime }} \
             --self-contained true \
-            -p:Version=0.15.99 \
+            -p:Version=0.16.99 \
             -p:PublishSingleFile=true \
             -p:IncludeNativeLibrariesForSelfExtract=true \
             -p:DebugType=None \

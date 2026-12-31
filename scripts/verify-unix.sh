@@ -245,7 +245,7 @@ HOME="$FAKE_HOME" XDG_DATA_HOME="$FAKE_HOME/.local/share" bash "$UNINSTALL_SH" -
 test ! -d "$FAKE_DATA"
 echo "INSTALL_UNINSTALL_SCRIPTS=OK"
 
-echo "=== MIGRATION v0.14.0 -> v0.15.0 (via install-unix.sh) ==="
+echo "=== MIGRATION v0.14.0 -> candidate (via install-unix.sh) ==="
 MIG_STATUS="skipped"
 V14_ARCHIVE="$WORK/OctetLedger-0.14.0-$RUNTIME.tar.gz"
 V14_SUM="$V14_ARCHIVE.sha256"
@@ -269,9 +269,9 @@ if curl -fsSL --max-time 30 "$V14_URL" -o "$V14_ARCHIVE" && curl -fsSL --max-tim
     sleep 1
     "$MIG_PREFIX/octetledger" collect --data-dir "$MIG_DATA"
     "$MIG_PREFIX/octetledger" total --all --json --data-dir "$MIG_DATA" > "$EVIDENCE_DIR/mig-before-$RUNTIME.json"
-    # Upgrade v0.14.0 -> v0.15.0 using install-unix.sh
+    # Upgrade v0.14.0 to the candidate using install-unix.sh.
     bash "$INSTALL_SH" --prefix "$MIG_PREFIX" --source "$BIN" --no-collector --yes | tee "$EVIDENCE_DIR/mig-install-$RUNTIME.txt"
-    "$MIG_PREFIX/octetledger" --version | grep -q "0.15.0"
+    test "$("$MIG_PREFIX/octetledger" --version)" = "$("$BIN" --version)"
     "$MIG_PREFIX/octetledger.rollback" --version | grep -q "0.14.0"
     "$MIG_PREFIX/octetledger" db check --data-dir "$MIG_DATA" | tee "$EVIDENCE_DIR/mig-db-check-$RUNTIME.txt"
     "$MIG_PREFIX/octetledger" total --all --json --data-dir "$MIG_DATA" > "$EVIDENCE_DIR/mig-after-$RUNTIME.json"
