@@ -48,7 +48,7 @@ It maintains a distinct, focused identity:
 | [v0.13.0](#v0130--cross-platform-foundation) | Cross-platform foundation | Released (December 24, 2026) |
 | [v0.14.0](#v0140--network-engine-reliability-storage-efficiency-and-query-apis) | Network engine reliability, storage efficiency, and query APIs | Released (December 29, 2026) |
 | [v0.15.0](#v0150--native-platform-integration-and-full-functional-parity) | Native platform integration and full functional parity | Released (December 30, 2026) |
-| [v0.16.0](#v0160--per-application-network-monitoring) | Per-application network monitoring | M2 candidate qualified on five targets; Apple Silicon blocked |
+| [v0.16.0](#v0160--per-application-network-monitoring) | Per-application network monitoring | M2 candidate qualified on six native targets |
 | [v0.17.0](#v0170--advanced-statistics-and-analytics) | Advanced statistics and analytics | Planned |
 | [v0.18.0](#v0180--performance-and-distribution) | Performance and distribution | Planned |
 | [v0.19.0](#v0190--stability-and-10-readiness) | Stability and 1.0 readiness | Planned |
@@ -257,7 +257,7 @@ See [docs/FUNCTIONAL_PARITY.md](FUNCTIONAL_PARITY.md) for the permanent cross-pl
 
 ### v0.16.0 — Per-application network monitoring
 
-**Status**: M2 candidate verified on five native targets. The Apple Silicon qualification and archive are required before M3. See the [functional parity matrix](FUNCTIONAL_PARITY.md) for native evidence and remaining qualification.
+**Status**: M2 candidate verified on six native targets, with all seven archives verified. See the [functional parity matrix](FUNCTIONAL_PARITY.md) for native evidence and remaining platform limits.
 
 **Objective**: Provide opt-in application traffic attribution in the shared engine.
 

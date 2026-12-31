@@ -27,16 +27,16 @@ This document is the permanent reference for **OctetLedger** functional parity a
 
 ### v0.16.0 M2 candidate application traffic
 
-Candidate source `1fda60fda7a07863fea7602f1d41346dfc5787aa`. The detailed tables below remain the published v0.15.0 baseline. Native qualification used self-contained candidate archives, ten concurrent IPv4 TCP workloads and separate IPv6 and UDP probes as applicable. [Main run](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52965129831) · [Linux ARM64](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52965760536) · [Apple Silicon](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52967035061).
+Candidate source `1fda60fda7a07863fea7602f1d41346dfc5787aa`. The detailed tables below remain the published v0.15.0 baseline. Native qualification used self-contained candidate archives, ten concurrent IPv4 TCP workloads and separate IPv6 and UDP probes as applicable. [Main run](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52965129831) · [Linux ARM64](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52965760536) · [Apple Silicon](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/53001149212/job/164107408275).
 
 | Capability | win-x64 | win-arm64 | linux-x64 | linux-arm64 | osx-x64 | osx-arm64 |
 |---|---|---|---|---|---|---|
-| Application RX/TX | Q · kernel ETW, TCP/UDP v4/v6 | Q · kernel ETW, TCP/UDP v4/v6 | P · sampled TCP v4/v6 | P · sampled TCP v4/v6 | P · nettop TCP/UDP v4/v6 | P · M1 nettop smoke only |
-| UDP | Q · controlled v4/v6 probes | Q · controlled v4/v6 probes | N/A · outside TCP scope | N/A · outside TCP scope | P · sampled v4/v6 probes | P · M1 nettop smoke only |
+| Application RX/TX | Q · kernel ETW, TCP/UDP v4/v6 | Q · kernel ETW, TCP/UDP v4/v6 | P · sampled TCP v4/v6 | P · sampled TCP v4/v6 | P · nettop TCP/UDP v4/v6 | P · nettop TCP/UDP v4/v6 |
+| UDP | Q · controlled v4/v6 probes | Q · controlled v4/v6 probes | N/A · outside TCP scope | N/A · outside TCP scope | P · sampled v4/v6 probes | P · sampled v4/v6 probes |
 | Capture permissions | P · authorized system logger; standard-token denial verified | P · authorized system logger; delegated rights unverified | P · readable procfs ownership in the collector's namespace | P · same constraints | P · nettop access and available process metadata | P · nettop access and available process metadata |
-| Capture lifecycle | Q · explicit capture, duplicate refusal and verified stale ETW session recovery | Q · same native checks | Q · explicit capture and stop | Q · explicit capture and stop | P · explicit capture and stop; abrupt child cleanup unverified | P · final-candidate run blocked by runner capacity |
-| Dashboard Applications | Q · Chromium and HTTP | Q · Chromium and HTTP | Q · Chromium and HTTP | Q · HTTP on Ubuntu 24.04; Chromium sandboxed on Ubuntu 22.04 | Q · Chromium and HTTP | P · final-candidate run blocked by runner capacity |
-| Interface collection, v7 and OLAP backup and reopen | Q | Q | Q | Q | Q | P · final-candidate run blocked by runner capacity |
+| Capture lifecycle | Q · explicit capture, duplicate refusal and verified stale ETW session recovery | Q · same native checks | Q · explicit capture and stop | Q · explicit capture and stop | P · explicit capture and stop; abrupt child cleanup unverified | P · explicit capture and stop; abrupt child cleanup unverified |
+| Dashboard Applications | Q · Chromium and HTTP | Q · Chromium and HTTP | Q · Chromium and HTTP | Q · HTTP on Ubuntu 24.04; Chromium sandboxed on Ubuntu 22.04 | Q · Chromium and HTTP | Q · Chromium and HTTP |
+| Interface collection, v7 and OLAP backup and reopen | Q | Q | Q | Q | Q | Q |
 
 Windows reports observed payload and the provider's event-loss count. Automatic recovery requires a receipt that still matches the native logger and a verified exited owner. Linux reports received and acknowledged TCP payload deltas for sockets visible on two samples. UDP and connections that close between samples are outside that scope. macOS reports nettop process deltas from bounded runs and discards the cumulative baseline. Short processes and gaps between runs reduce coverage. Both sampled providers leave native event-loss counts unavailable.
 
@@ -44,7 +44,7 @@ Application capture is a separate foreground session. Recent rates require a mea
 
 The Ubuntu 24.04 ARM64 runner refused to start Chromium with its sandbox. The targeted Ubuntu 22.04 ARM64 run passed all 32 filtered dashboard test cases on the exact same candidate source, including the 12 that launch Chromium, with the sandbox enabled. [Linux ARM64 browser evidence](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52967976839).
 
-GitHub Actions cancelled the macOS 15 and macOS 26 Apple Silicon jobs before assigning a runner. The M1 smoke evidence remains useful for comparison. M3 requires native results and an archive from the M2 candidate commit for this target.
+The targeted Apple Silicon run used macOS 15.8.3 with an ARM64 OS and process. Release and native updater tests passed with 361 successes and two Windows-only skips. The verified archive passed native installation, launchd lifecycle, migration from v0.15.0, independent SQLite backup and reopen, and TCP/UDP nettop probes.
 
 ---
 
