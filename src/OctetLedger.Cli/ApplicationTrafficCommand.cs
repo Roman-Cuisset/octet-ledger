@@ -86,7 +86,7 @@ internal static class ApplicationTrafficCommand
         else Directory.CreateDirectory(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         try
         {
-            using var store = new TrafficStore();
+            using var store = TrafficStore.OpenAnalytics();
             var primary = store.Backup(Path.Combine(temporary, Path.GetFileName(AppDataPaths.DatabasePath)));
             if (!TrafficStore.CheckIntegrity(primary).IsHealthy)
                 throw new InvalidDataException("The interface database backup failed its integrity check.");

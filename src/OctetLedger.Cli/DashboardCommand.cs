@@ -45,12 +45,12 @@ internal static class DashboardCommand
                         !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")))
                         Process.Start(new ProcessStartInfo("xdg-open", analysisUrl) { UseShellExecute = false })?.Dispose();
                     else
-                        Console.Error.WriteLine($"No graphical display detected. Open {url} manually or pass --no-open.");
+                        Console.Error.WriteLine("No graphical display detected. Open the dashboard URL printed above.");
                 }
             }
             catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
             {
-                Console.Error.WriteLine($"Could not open a browser: {exception.Message}. Open {url} manually.");
+                Console.Error.WriteLine($"Could not open a browser: {exception.Message}. Open the dashboard URL printed above.");
             }
         }
         try
