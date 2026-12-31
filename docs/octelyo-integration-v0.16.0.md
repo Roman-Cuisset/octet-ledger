@@ -1,0 +1,55 @@
+# Integrating OctetLedger.Core v0.16.0 with Octelyo
+
+Pin the selected Core revision in the existing dependency checkout for development qualification. Use the versioned Core package once an authorized v0.16.0 package is available. Retain the MIT copyright and license notice. Octelyo keeps its own collector, GUI, data directory, settings and GPL-3.0 licensing.
+
+## Discover and run the capture
+
+```csharp
+using OctetLedger.Core;
+
+var provider = ApplicationTrafficProviders.ForCurrentPlatform();
+var availability = provider.GetAvailability();
+ShowCapability(availability);
+
+if (provider is IApplicationTrafficCaptureProvider capture && availability.IsAvailable)
+{
+    var directory = GetOctelyoDataDirectory();
+    var history = new ApplicationTrafficHistory(
+        Path.Combine(directory, "octelyo-apps.db"),
+        Path.Combine(directory, "octelyo-legacy-traffic.db"));
+    var control = new ApplicationTrafficControl(directory);
+
+    // Run on a worker after explicit opt-in and give the consumer an owned cancellation token.
+    await control.CaptureAsync(capture, batch =>
+    {
+        history.Append(batch);
+        return ValueTask.CompletedTask;
+    }, stoppingToken);
+}
+```
+
+The legacy database argument is optional when the caller intentionally uses Core's default interface history. With a custom Octelyo data root, pass the full path to Octelyo's compatible v7 legacy database, or a non-existing path in that root if there is no compatible legacy table. The sidecar opens lazily. If Octelyo intentionally keeps its own ETW collector, do not run both collectors into the same history.
+
+Report actual start failures in the UI. Stop capture with cancellation or `RequestStop()` and await completion before closing the host. Keep regular interface polling on its existing schedule. Assign Core's callback to a worker context and dispatch UI updates through Octelyo's normal UI thread mechanism.
+
+## Read or export recorded data
+
+```csharp
+var to = DateTimeOffset.UtcNow;
+var query = new AppTrafficQuery(to.AddDays(-7), to, Count: 50, Offset: 0);
+var ranking = await history.ReadTopAsync(query, cancellationToken);
+var coverage = await history.ReadCoverageSummaryAsync(query.FromUtc, query.ToUtc, cancellationToken);
+var rates = await history.ReadRecentRatesAsync(cancellationToken: cancellationToken);
+
+if (ranking.Count > 0)
+{
+    var details = await history.ReadPeriodsAsync(
+        query with { ApplicationId = ranking[0].Application.Id }, cancellationToken);
+}
+```
+
+Use the returned properties for structured export or GUI view models. Application IDs are opaque. Keep mechanism and scope visible when presenting byte counts or exporting mixed history. A row missing from the rates API has no current rate. An empty history with measured coverage differs from a period without measurements. The documented boundaries are in [the architecture reference](architecture-v0.16.0.md).
+
+## Existing history and rollback
+
+The public v0.15.0 contracts and name-based `ApplicationTrafficStore` remain available. That store reads and writes legacy name-only data. The new history API reads legacy and current records as distinct scopes and handles storage internally. Keep the sidecar and interface database together when archiving a profile. Use `Backup` for the application sidecar and Core's existing backup API for v7. Core v0.15.0 can reopen v7 after rollback. It has no sidecar reader.

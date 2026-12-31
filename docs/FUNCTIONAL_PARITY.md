@@ -25,6 +25,23 @@ This document is the permanent reference for **OctetLedger** functional parity a
 | **D** | Deferred to a planned future release (not missing permanently; see roadmap version) |
 | **N/A** | Not applicable for a demonstrated technical/OS reason |
 
+### v0.16.0 M1 application traffic
+
+These results apply to the M1 branch. The tables below remain the v0.15.0 qualification baseline.
+
+| Capability | win-x64 | win-arm64 | linux-x64 | linux-arm64 | osx-x64 | osx-arm64 |
+|---|---|---|---|---|---|---|
+| Native application RX/TX | P · ETW IPv6 TCP/UDP smoke | P · ETW implementation, native pending | P · TCP IPv4/IPv6 on WSL2 | P · TCP IPv6 hosted smoke | P · nettop IPv4 TCP/UDP smoke | P · nettop IPv6 TCP/UDP smoke |
+| Capture permissions | P · normal token denied locally; hosted capture passed | P · system ETW logger access, delegation unverified | P · unprivileged TCP counters, visible procfs descriptors | P · unprivileged TCP counters, visible procfs descriptors | P · system nettop and process metadata visibility | P · system nettop and process metadata visibility |
+| UDP volume | P · IPv6 smoke | P · implementation, native pending | N/A · TCP_INFO path | N/A · TCP_INFO path | P · IPv4 smoke | P · IPv6 smoke |
+| Application identity and history | P · executable path, process instance or system category | P · same provider contract | P · stable TCP socket cookie and procfs owner | P · same provider contract | P · process summary and verified identity | P · same provider contract |
+| CLI history, export and stop | P · shared implementation | P · shared implementation | P · shared implementation | P · shared implementation | P · shared implementation | P · shared implementation |
+| Coverage, loss and recent rates | P · ETW loss count and quality | P · same provider contract | P · sampled TCP coverage, event loss count unavailable | P · same provider contract | P · sampled nettop coverage, event loss count unavailable | P · same provider contract |
+| Local dashboard Applications section | P · desktop/mobile browser evidence | P · shared implementation | P · shared implementation | P · shared implementation | P · shared implementation | P · shared implementation |
+| Interface-only collection fallback | Q (v0.15.0 baseline) | Q (v0.15.0 baseline) | Q (v0.15.0 baseline) | Q (v0.15.0 baseline) | Q (v0.15.0 baseline) | Q (v0.15.0 baseline) |
+
+M1 smoke tests exercise controlled local transfers. Full cross-platform qualification is scheduled for M2. See [the provider architecture](architecture-v0.16.0.md) for scope, permissions, and limitations. The [first hosted run](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52922494137) reproduced a macOS continuous-mode timeout. The [subsequent hosted run](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52924955865) passed with bounded nettop invocations.
+
 ---
 
 ## Executive Summary (v0.14.0 Baseline → v0.15.0 M2 Qualified)

@@ -48,7 +48,7 @@ It maintains a distinct, focused identity:
 | [v0.13.0](#v0130--cross-platform-foundation) | Cross-platform foundation | Released (December 24, 2026) |
 | [v0.14.0](#v0140--network-engine-reliability-storage-efficiency-and-query-apis) | Network engine reliability, storage efficiency, and query APIs | Released (December 29, 2026) |
 | [v0.15.0](#v0150--native-platform-integration-and-full-functional-parity) | Native platform integration and full functional parity | Released (December 30, 2026) |
-| [v0.16.0](#v0160--per-application-network-monitoring) | Per-application network monitoring | Planned |
+| [v0.16.0](#v0160--per-application-network-monitoring) | Per-application network monitoring | M1 development |
 | [v0.17.0](#v0170--advanced-statistics-and-analytics) | Advanced statistics and analytics | Planned |
 | [v0.18.0](#v0180--performance-and-distribution) | Performance and distribution | Planned |
 | [v0.19.0](#v0190--stability-and-10-readiness) | Stability and 1.0 readiness | Planned |
@@ -257,23 +257,16 @@ See [docs/FUNCTIONAL_PARITY.md](FUNCTIONAL_PARITY.md) for the permanent cross-pl
 
 ### v0.16.0 — Per-application network monitoring
 
-**Status**: Planned.
+**Status**: M1 development. See the [functional parity matrix](FUNCTIONAL_PARITY.md) for native evidence and remaining qualification.
 
-**Objective**: Gradually integrate per-application traffic attribution into the shared engine.
+**Objective**: Provide opt-in application traffic attribution in the shared engine.
 
-**Planned features:**
-
-- Integration of the Windows ETW engine developed in Octelyo into `OctetLedger.Core`, after technical review and verification of the rights required to maintain the MIT license.
-- Reliable process and application identification.
-- PID reuse handling.
-- Stable process identity.
-- Retention of history for stopped applications.
-- Feasibility study and implementation of a Linux attribution engine if technically viable.
-- Feasibility study and implementation of a macOS attribution engine if technically viable.
-- Transparent accounting of unattributed traffic.
-- Per-application statistics in the CLI and local web dashboard.
-- Versioned, documented shared API for Octelyo.
-- Explicit exposure of capabilities, required permissions, limitations, and precision levels.
+- Common Core API for capture, identities, directional volume, coverage, recent rates and history.
+- Windows ETW, Linux TCP socket counters, and macOS nettop with platform-specific privileges and coverage.
+- Separate persisted identities for executable paths, unresolved process instances, system, and unattributed traffic.
+- Hourly application history, explicit archival and retention, and read-only access to legacy name-based history.
+- CLI ranking, history and export, plus an Applications section in the local web dashboard.
+- [Architecture](architecture-v0.16.0.md) and [Core integration guide](octelyo-integration-v0.16.0.md).
 
 **Explicit boundaries:**
 

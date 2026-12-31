@@ -169,7 +169,11 @@ octetledger compare today yesterday
 octetledger compare this-month last-month
 octetledger dashboard
 octetledger apps top --days 30
-octetledger apps monitor --seconds 60   # Administrator terminal required
+octetledger apps capabilities --json
+octetledger apps monitor --seconds 60
+octetledger apps status --json
+octetledger apps stop
+octetledger apps top --days 7 --format csv
 
 octetledger version --verbose
 octetledger doctor [--json]              # Full non-destructive diagnostics
@@ -281,12 +285,18 @@ and written atomically so concurrent commands do not overwrite unrelated prefere
 An existing malformed settings file is reported as an error and is never silently replaced with
 default preferences by a settings mutation.
 
-Per-application tracking is opt-in. `apps monitor` uses Windows kernel ETW process, TCP/IP, and
-UDP/IP events and therefore requires an Administrator terminal. It stores hourly estimated payload
-bytes by process name only for the explicit monitoring window. Each event is counted in its own
-UTC hour, and `apps top` reads those totals. The estimates can differ from interface counters
-and are not billing-grade measurements. Normal
-interface collection does not require elevation and does not capture process activity.
+Per-application tracking is opt-in. `apps capabilities` reports the local provider, permissions,
+and measurement limits. `apps monitor` uses Windows kernel ETW, Linux TCP socket diagnostics,
+or macOS `nettop`. Windows usually needs an elevated terminal. On Linux, TCP counters are
+available for visible sockets and process ownership is limited to readable procfs file descriptors.
+macOS uses the system command with the current user's access. Sampled providers can miss very
+short connections and processes.
+
+`apps top` reads hourly volumes. Use `--format json` to obtain a stable ID and pass it to
+`apps history --id ID` for recorded hours. `apps live` shows observed recent rates, and
+`apps status` reports capture state and coverage. The local dashboard's Applications section
+offers search, ranking, capture status and hourly detail. Recorded application quantities and
+interface counters have different measurement scopes. See [the v0.16.0 architecture](docs/architecture-v0.16.0.md).
 
 ## Machine-readable output
 
@@ -410,14 +420,15 @@ by the user or the person installing or operating it.
 
 OctetLedger normally stores interface identifiers, interface names, byte counters, and timestamps.
 It does not record visited sites, IP addresses, or packet contents. Per-application process names
-and byte totals are stored only when the user explicitly runs the elevated `apps monitor` command.
+and byte totals are recorded only during explicit application capture. New application history
+is stored in the local `octetledger-apps.db` alongside the interface history.
 See the full [Privacy Policy](PRIVACY.md).
 
 ## Roadmap
 
 See the official [OctetLedger Roadmap (v0.13.0 to v1.0.0)](docs/ROADMAP.md) for the current
-stable release baseline (v0.14.0), active milestone (v0.15.0 native platform integration and full
-functional parity — M2 natively qualified, awaiting M3 publication), versioning policy, permanent
+stable release baseline (v0.15.0), active milestone (v0.16.0 per-application network monitoring),
+versioning policy, permanent
 priorities, and architectural constraints. See [docs/FUNCTIONAL_PARITY.md](docs/FUNCTIONAL_PARITY.md)
 for the cross-platform feature matrix.
 
