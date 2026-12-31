@@ -1,0 +1,47 @@
+name: Windows ETW qualification probes
+
+on:
+  push:
+    branches: [qualification/0.16.0]
+    paths: ['.github/workflows/app-traffic-m2.yml', 'scripts/probe-etw-lifecycle.py']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-etw:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            architecture: X64
+          - runner: windows-11-arm
+            architecture: ARM64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Check the native runtime and build
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ARCH -ne '${{ matrix.architecture }}') { throw 'Incorrect runner architecture' }
+          if ((dotnet --info | Out-String) -notmatch 'Architecture:\s*${{ matrix.architecture }}\b') { throw 'Incorrect .NET architecture' }
+          dotnet build src/OctetLedger.Cli --configuration Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Probe Windows ETW lifecycle
+        shell: pwsh
+        run: python scripts/probe-etw-lifecycle.py src/OctetLedger.Cli/bin/Release/net10.0/octetledger.exe
+      - name: Verify TCP and UDP over IPv4 and IPv6
+        shell: pwsh
+        run: |
+          foreach ($family in @('ipv4', 'ipv6')) {
+            foreach ($protocol in @('tcp', 'udp')) {
+              python scripts/probe-app-traffic.py src/OctetLedger.Cli/bin/Release/net10.0/octetledger.exe --family $family --protocol $protocol
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+          }
