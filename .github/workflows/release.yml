@@ -8,6 +8,7 @@ on:
       - '!v0.14.0' # v0.14.0 published directly from Mission 2 qualified artifacts
       - '!v0.15.0' # v0.15.0 published directly from Mission 2 qualified artifacts
       - '!v0.16.0' # Publish the exact Mission 2 artifacts directly
+      - '!v0.17.0' # Publish the exact Mission 2 artifacts directly
 
 permissions:
   contents: write
