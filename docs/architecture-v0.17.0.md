@@ -1,6 +1,6 @@
 # OctetLedger 0.17.0 architecture
 
-OctetLedger 0.17.0 is in development. Version 0.16.0 is the stable release.
+OctetLedger 0.17.0 is an unpublished qualification candidate. Version 0.16.0 is the stable release.
 
 ## Design
 
@@ -36,9 +36,13 @@ Alert evaluation is on demand through `budget evaluate`, `alerts --evaluate` or 
 
 Budget state uses a small versioned JSON file with a separate cross-process lock, sync to a same-directory temporary file, and atomic replacement. Unix writes use user-only file mode. Windows uses the profile directory's inherited security. `budget backup` creates a consistent new copy. `database backup-profile` includes the budget file when present and snapshots OLDG v7 and OLAP v1 through read-only connections. A v0.16.0 rollback retains the file and continues to use the existing legacy monthly settings. Store backups and restore operations for OLDG and OLAP retain their original formats.
 
+OLAP publications from callers sharing one history object run in sequence. The backup path retries transient SQLite lock results with fresh connections and a finite retry window. Failures still reach the caller when storage is unavailable or contention persists.
+
 ## Local API and export boundaries
 
 The dashboard listens on its advertised loopback authority. Only the budget action accepts JSON POST. It requires the exact browser Origin, the application action header and the current dashboard launch key. The fragment in the launch URL transfers the key to browser session storage and is removed before normal navigation. The server rejects foreign fetch metadata and caps the body at 16 KiB. GET queries, report parameters and simultaneous analytical requests are bounded. HTML is escaped, CSV text cells are protected from spreadsheet formulas, and export routes use fixed file names. Downloads are progressively written from bounded aggregate results. CLI export paths are explicit and existing destinations are rejected. No PDF engine or external service is involved.
+
+OLAP rankings aggregate accounting groups before joining application names. Broad requests can scan primary-key order, while narrow requests can seek by hour. Analytics use SQLite's progress handler to observe cancellation during statement execution, including grouping before the first result row. Native dashboard validation redacts launch fragments before archiving its journals.
 
 ## M2 qualification inputs
 

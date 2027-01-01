@@ -1,12 +1,14 @@
 # Changelog
 
-## 0.17.0 — In development
+## 0.17.0 — Release candidate
 
 - Add Core statistics by calendar period, coverage-aware comparisons and local deterministic forecasts.
 - Add multiple network, interface and application budgets with recurring or fixed cycles and on-demand local alerts.
 - Add analytics commands and UTF-8 text, JSON, CSV and standalone printable HTML reports.
 - Add a responsive local dashboard with distinct application and interface views.
 - Keep OLDG v7 and OLAP v1. Document the new [Core integration contracts](docs/octelyo-integration-v0.17.0.md).
+- Preserve signed numeric comparison values in CSV. Forecast threshold timestamps describe future crossings within the forecast period.
+- Keep the candidate unpublished. See the [v0.17.0 candidate notes](docs/release-notes/v0.17.0.md).
 
 ## 0.16.0 — Per-Application Network Monitoring
 

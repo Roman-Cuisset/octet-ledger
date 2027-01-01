@@ -1,4 +1,4 @@
-# Analytics CLI · 0.17.0 development
+# Analytics CLI · 0.17.0 candidate
 
 ```text
 octetledger stats --period week --granularity hour
@@ -13,6 +13,8 @@ octetledger report --period year --include comparison,forecast,applications,budg
 `--period` accepts `today`, `week`, `month`, `year` and `all-time`. Custom dates require both endpoints and the end is exclusive. `--zone` accepts a system time zone ID. Resolutions are hour, day, week, month, year and total. Choose a coarser resolution when a request exceeds 10,000 intervals. Select either `--interface ID` or all of `--application ID --mechanism SOURCE --app-scope SCOPE`. Application identity, source and scope are available in the Applications view and the JSON application ranking. The application ranking uses whole UTC hours.
 
 Formats are `text`, `json`, `csv` and `html`. The default is text. JSON uses schema version 1, camel-case property and enum names, ISO-8601 timestamps, a time zone ID, and exact integral byte values serialized as JSON numbers. Consumers that require exact values beyond JavaScript's safe integer range should use a decimal-aware JSON parser. CSV is UTF-8 with CRLF line endings, comma delimiters, a fixed `section,label,value,unit,quality` header, quoted fields and invariant numbers. HTML is standalone UTF-8 with print styling. Export to standard output or a new file with `--output`. Console messages and exit status distinguish invalid arguments (2), I/O failures (1), cancellation (130) and successful queries (0). Consult missing values and coverage even when a query succeeds.
+
+Use Ctrl+C to cancel an analytics request. SQLite grouping checks for cancellation while the statement runs. Signed numeric comparison values remain numeric in CSV.
 
 ## Local budget configuration
 

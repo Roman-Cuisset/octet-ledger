@@ -1,6 +1,6 @@
 # Octelyo integration with OctetLedger Core 0.17.0
 
-This guide covers the development version. Use an isolated Octelyo profile and its own data paths.
+This guide covers the unpublished qualification candidate. Use an isolated Octelyo profile and its own data paths.
 
 ## Shared interfaces
 

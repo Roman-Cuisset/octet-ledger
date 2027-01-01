@@ -12,9 +12,9 @@ native OS interface counters, stores only counter differences in SQLite, and tur
 hourly, daily, monthly, budget, comparison, and dashboard views. Its shared, versioned engine
 (`OctetLedger.Core`, MIT license) supports x64 and ARM64 across all three operating systems.
 
-**Version 0.16.0 is stable.** Version 0.17.0 is in development. Its analytics branch adds a shared
+**Version 0.16.0 is the published stable release.** The unpublished 0.17.0 candidate adds a shared
 statistics engine, local budgets and forecasts, and a redesigned dashboard. See the
-[analytics CLI guide](docs/analytics-cli-v0.17.0.md) for commands and coverage conventions.
+[analytics CLI guide](docs/analytics-cli-v0.17.0.md) and [candidate notes](docs/release-notes/v0.17.0.md).
 
 ## Why OctetLedger?
 
