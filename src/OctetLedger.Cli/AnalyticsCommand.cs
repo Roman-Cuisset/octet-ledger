@@ -93,8 +93,10 @@ internal static class AnalyticsCommand
         var preset = Parse(option("period"), AnalyticsPreset.Month);
         var granularity = Parse(option("granularity"), preset switch
         {
-            AnalyticsPreset.Today => AnalyticsGranularity.Hour, AnalyticsPreset.AllTime => AnalyticsGranularity.Year,
-            AnalyticsPreset.Year => AnalyticsGranularity.Month, _ => AnalyticsGranularity.Day
+            AnalyticsPreset.Today => AnalyticsGranularity.Hour,
+            AnalyticsPreset.AllTime => AnalyticsGranularity.Year,
+            AnalyticsPreset.Year => AnalyticsGranularity.Month,
+            _ => AnalyticsGranularity.Day
         });
         var reference = ReadDates(option("reference-from"), option("reference-to"), zone);
         if (reference is not null && option("reference") is not null)

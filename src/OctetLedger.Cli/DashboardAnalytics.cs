@@ -55,7 +55,10 @@ internal static class DashboardAnalytics
                     query["search"], Sort: AnalyticsCommand.Parse(query["sort"], AppTrafficSort.Total)), token);
                 await ReplyAsync(context, new
                 {
-                    page.Items, page.HasMore, page.Coverage, active = new ApplicationTrafficControl().IsRunning,
+                    page.Items,
+                    page.HasMore,
+                    page.Coverage,
+                    active = new ApplicationTrafficControl().IsRunning,
                     capability = ApplicationTrafficProviders.ForCurrentPlatform().GetAvailability()
                 }, HttpStatusCode.OK, token);
                 return;
@@ -66,8 +69,10 @@ internal static class DashboardAnalytics
                 var collection = history.GetCollectionStatus();
                 await ReplyAsync(context, new
                 {
-                    interfaces = history.ListInterfaces(), selected = AnalyticsCommand.Engine(history).GetIncludedInterfaceIds(),
-                    collection.LastSuccessUtc, gaps = collection.OngoingGaps
+                    interfaces = history.ListInterfaces(),
+                    selected = AnalyticsCommand.Engine(history).GetIncludedInterfaceIds(),
+                    collection.LastSuccessUtc,
+                    gaps = collection.OngoingGaps
                 }, HttpStatusCode.OK, token);
                 return;
             }

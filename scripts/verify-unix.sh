@@ -249,7 +249,7 @@ BASELINE_VERSION="${OCTETLEDGER_BASELINE_VERSION:-0.14.0}"
 echo "=== MIGRATION v$BASELINE_VERSION -> candidate (via install-unix.sh) ==="
 MIG_STATUS="skipped"
 BASELINE_DIR="$WORK"
-if [[ "$BASELINE_VERSION" == "0.15.0" ]]; then
+if [[ "$BASELINE_VERSION" == "0.15.0" || "$BASELINE_VERSION" == "0.16.0" ]]; then
     BASELINE_DIR="$PWD/artifacts/stable-release"
     mkdir -p "$BASELINE_DIR"
 fi
@@ -301,7 +301,7 @@ PY
     MIG_STATUS="passed"
 fi
 echo "MIGRATION_FROM_$BASELINE_VERSION=$MIG_STATUS" | tee "$EVIDENCE_DIR/migration-status-$RUNTIME.txt"
-if [[ "$BASELINE_VERSION" == "0.15.0" ]]; then test "$MIG_STATUS" = "passed"; fi
+if [[ "$BASELINE_VERSION" == "0.15.0" || "$BASELINE_VERSION" == "0.16.0" ]]; then test "$MIG_STATUS" = "passed"; fi
 
 echo "=== DASHBOARD HTTP CHECK (headless-safe) ==="
 env -u DISPLAY -u WAYLAND_DISPLAY "$BIN" dashboard --no-open --port 18765 --data-dir "$DATA_DIR" >"$EVIDENCE_DIR/dashboard-$RUNTIME.log" 2>&1 &

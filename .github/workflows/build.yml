@@ -53,6 +53,10 @@ on:
 permissions:
   contents: read
 
+env:
+  OCTETLEDGER_APP_BASELINE: ${{ github.ref_name == 'qualification/0.17.0' && '0.16.0' || '0.15.0' }}
+  OCTETLEDGER_UPDATER_FIXTURE_VERSION: ${{ github.ref_name == 'qualification/0.17.0' && '0.17.99' || '0.16.99' }}
+
 jobs:
   windows:
     if: ${{ inputs.only_osx_x64 != true && inputs.only_osx_arm64 != true && inputs.only_linux_arm64 != true }}
@@ -83,6 +87,9 @@ jobs:
           if ($env:RUNNER_ARCH -ne 'X64') { throw "Expected an x64 runner, got $env:RUNNER_ARCH." }
           $info = (dotnet --info) -join " "
           if ($info -notmatch 'Architecture:\s*x64\b') { throw "Expected a native x64 .NET runtime. $info" }
+          New-Item -ItemType Directory artifacts/validation -Force | Out-Null
+          git rev-parse HEAD | Set-Content artifacts/validation/source-win-x64.txt
+          dotnet --info | Set-Content artifacts/validation/sdk-win-x64.txt
           dotnet test --configuration Release --no-build --results-directory artifacts/validation --logger "trx;LogFileName=release-win-x64.trx"
 
       - name: Pack OctetLedger.Core NuGet package
@@ -126,14 +133,15 @@ jobs:
           .\scripts\test-install-lifecycle.ps1 -PackagePath ".\artifacts\packages\OctetLedger-$version-win-x64.zip" -EvidencePath .\artifacts\validation\lifecycle-win-x64.json
 
       - name: Qualify application traffic from the packaged Windows x64 executable
-        if: github.ref_name == 'qualification/0.16.0'
+        if: github.ref_name == 'qualification/0.16.0' || github.ref_name == 'qualification/0.17.0'
         shell: pwsh
         run: |
-          python scripts/verify-application-qualification.py artifacts/packages/OctetLedger-0.16.0-win-x64.zip win-x64 artifacts/validation/apps-win-x64.json --all-protocols
+          $version = (Select-Xml -Path src/OctetLedger.Cli/OctetLedger.Cli.csproj -XPath '//Version').Node.InnerText
+          python scripts/verify-application-qualification.py "artifacts/packages/OctetLedger-$version-win-x64.zip" win-x64 artifacts/validation/apps-win-x64.json --stable-version $env:OCTETLEDGER_APP_BASELINE --all-protocols
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/probe-etw-lifecycle.py artifacts/win-x64/octetledger.exe | Tee-Object artifacts/validation/etw-lifecycle-win-x64.json
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python scripts/test-core-consumer.py artifacts/packages
+          python scripts/test-core-consumer.py artifacts/packages --version $version
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Measure Windows x64 collector RSS and CPU (10s)
@@ -195,6 +203,9 @@ jobs:
           if ($env:RUNNER_ARCH -ne 'ARM64') { throw "Expected an ARM64 runner, got $env:RUNNER_ARCH." }
           $info = (dotnet --info) -join " "
           if ($info -notmatch 'Architecture:\s*arm64\b') { throw "Expected a native ARM64 .NET runtime. $info" }
+          New-Item -ItemType Directory artifacts/validation -Force | Out-Null
+          git rev-parse HEAD | Set-Content artifacts/validation/source-win-arm64.txt
+          dotnet --info | Set-Content artifacts/validation/sdk-win-arm64.txt
           dotnet test --configuration Release --nologo --results-directory artifacts/validation --logger "trx;LogFileName=release-win-arm64.trx"
 
       - name: Publish native ARM64 executable
@@ -232,10 +243,11 @@ jobs:
           .\scripts\test-install-lifecycle.ps1 -PackagePath ".\artifacts\packages\OctetLedger-$version-win-arm64.zip" -EvidencePath .\artifacts\validation\lifecycle-win-arm64.json
 
       - name: Qualify application traffic from the packaged Windows ARM64 executable
-        if: github.ref_name == 'qualification/0.16.0'
+        if: github.ref_name == 'qualification/0.16.0' || github.ref_name == 'qualification/0.17.0'
         shell: pwsh
         run: |
-          python scripts/verify-application-qualification.py artifacts/packages/OctetLedger-0.16.0-win-arm64.zip win-arm64 artifacts/validation/apps-win-arm64.json --all-protocols
+          $version = (Select-Xml -Path src/OctetLedger.Cli/OctetLedger.Cli.csproj -XPath '//Version').Node.InnerText
+          python scripts/verify-application-qualification.py "artifacts/packages/OctetLedger-$version-win-arm64.zip" win-arm64 artifacts/validation/apps-win-arm64.json --stable-version $env:OCTETLEDGER_APP_BASELINE --all-protocols
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/probe-etw-lifecycle.py artifacts/win-arm64/octetledger.exe | Tee-Object artifacts/validation/etw-lifecycle-win-arm64.json
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -359,11 +371,12 @@ jobs:
         run: |
           mkdir -p artifacts/validation
           git rev-parse HEAD > "artifacts/validation/source-${{ matrix.runtime }}.txt"
+          dotnet --info > "artifacts/validation/sdk-${{ matrix.runtime }}.txt"
           BROWSER=""
           for candidate in /usr/bin/google-chrome /usr/bin/chromium /usr/bin/chromium-browser /snap/bin/chromium; do
             if [[ -x "$candidate" ]]; then BROWSER="$candidate"; break; fi
           done
-          if [[ -z "$BROWSER" && "$GITHUB_REF_NAME" == "qualification/0.16.0" ]]; then
+          if [[ -z "$BROWSER" && "$GITHUB_REF_NAME" =~ ^qualification/0\.1[67]\.0$ ]]; then
             export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ol-chromium"
             if timeout 240s npx --yes playwright@1.57.0 install --with-deps --no-shell chromium; then
               BROWSER="$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -name chrome -print -quit)"
@@ -371,7 +384,7 @@ jobs:
               echo "::warning::Could not provision Chromium on $RUNNER_ARCH"
             fi
           fi
-          if [[ -n "$BROWSER" && "$GITHUB_REF_NAME" == "qualification/0.16.0" ]]; then
+          if [[ -n "$BROWSER" && "$GITHUB_REF_NAME" =~ ^qualification/0\.1[67]\.0$ ]]; then
             if ! timeout 30s "$BROWSER" --headless=new --disable-background-networking \
               --user-data-dir="$RUNNER_TEMP/ol-browser-check" --dump-dom about:blank \
               > "artifacts/validation/browser-probe-${{ matrix.runtime }}.txt" 2>&1; then
@@ -398,7 +411,7 @@ jobs:
           -p:DebugType=None
           --output artifacts/${{ matrix.runtime }}
 
-      - name: Publish test-only 0.16.99 binary and run real native updater end-to-end test
+      - name: Run real native updater with a test-only newer binary
         env:
           DOTNET_CLI_UI_LANGUAGE: en-US
         run: |
@@ -406,7 +419,7 @@ jobs:
             --configuration Release \
             --runtime ${{ matrix.runtime }} \
             --self-contained true \
-            -p:Version=0.16.99 \
+            -p:Version="$OCTETLEDGER_UPDATER_FIXTURE_VERSION" \
             -p:PublishSingleFile=true \
             -p:IncludeNativeLibrariesForSelfExtract=true \
             -p:DebugType=None \
@@ -428,13 +441,13 @@ jobs:
 
       - name: Verify Linux native behavior and archive
         env:
-          OCTETLEDGER_BASELINE_VERSION: ${{ github.ref_name == 'qualification/0.16.0' && '0.15.0' || '0.14.0' }}
+          OCTETLEDGER_BASELINE_VERSION: ${{ github.ref_name == 'qualification/0.17.0' && '0.16.0' || github.ref_name == 'qualification/0.16.0' && '0.15.0' || '0.14.0' }}
         run: |
           bash scripts/verify-unix.sh "${{ matrix.runtime }}" "artifacts/packages/OctetLedger-${PKG_VERSION}-${{ matrix.runtime }}.tar.gz" "artifacts/validation"
 
       - name: Qualify application traffic from the Linux archive
-        if: github.ref_name == 'qualification/0.16.0'
-        run: python3 scripts/verify-application-qualification.py "artifacts/packages/OctetLedger-0.16.0-${{ matrix.runtime }}.tar.gz" "${{ matrix.runtime }}" "artifacts/validation/apps-${{ matrix.runtime }}.json" --all-protocols
+        if: github.ref_name == 'qualification/0.16.0' || github.ref_name == 'qualification/0.17.0'
+        run: python3 scripts/verify-application-qualification.py "artifacts/packages/OctetLedger-$PKG_VERSION-${{ matrix.runtime }}.tar.gz" "${{ matrix.runtime }}" "artifacts/validation/apps-${{ matrix.runtime }}.json" --stable-version "$OCTETLEDGER_APP_BASELINE" --all-protocols
 
       - name: Retain Linux validation evidence
         if: always()
@@ -512,6 +525,7 @@ jobs:
         run: |
           mkdir -p artifacts/validation
           git rev-parse HEAD > "artifacts/validation/source-${{ matrix.runtime }}.txt"
+          dotnet --info > "artifacts/validation/sdk-${{ matrix.runtime }}.txt"
           if [[ "$RUNNER_ARCH" != "${{ matrix.architecture }}" ]]; then
             echo "Expected ${{ matrix.architecture }}, got $RUNNER_ARCH" >&2
             exit 1
@@ -555,7 +569,7 @@ jobs:
           -p:DebugType=None
           --output artifacts/${{ matrix.runtime }}
 
-      - name: Publish test-only 0.16.99 binary and run real native updater end-to-end test
+      - name: Run real native updater with a test-only newer binary
         env:
           DOTNET_CLI_UI_LANGUAGE: en-US
         run: |
@@ -563,7 +577,7 @@ jobs:
             --configuration Release \
             --runtime ${{ matrix.runtime }} \
             --self-contained true \
-            -p:Version=0.16.99 \
+            -p:Version="$OCTETLEDGER_UPDATER_FIXTURE_VERSION" \
             -p:PublishSingleFile=true \
             -p:IncludeNativeLibrariesForSelfExtract=true \
             -p:DebugType=None \
@@ -585,13 +599,13 @@ jobs:
 
       - name: Verify macOS native behavior and archive
         env:
-          OCTETLEDGER_BASELINE_VERSION: ${{ github.ref_name == 'qualification/0.16.0' && '0.15.0' || '0.14.0' }}
+          OCTETLEDGER_BASELINE_VERSION: ${{ github.ref_name == 'qualification/0.17.0' && '0.16.0' || github.ref_name == 'qualification/0.16.0' && '0.15.0' || '0.14.0' }}
         run: |
           bash scripts/verify-unix.sh "${{ matrix.runtime }}" "artifacts/packages/OctetLedger-${PKG_VERSION}-${{ matrix.runtime }}.tar.gz" "artifacts/validation"
 
       - name: Qualify application traffic from the macOS archive
-        if: github.ref_name == 'qualification/0.16.0'
-        run: python3 scripts/verify-application-qualification.py "artifacts/packages/OctetLedger-0.16.0-${{ matrix.runtime }}.tar.gz" "${{ matrix.runtime }}" "artifacts/validation/apps-${{ matrix.runtime }}.json" --all-protocols
+        if: github.ref_name == 'qualification/0.16.0' || github.ref_name == 'qualification/0.17.0'
+        run: python3 scripts/verify-application-qualification.py "artifacts/packages/OctetLedger-$PKG_VERSION-${{ matrix.runtime }}.tar.gz" "${{ matrix.runtime }}" "artifacts/validation/apps-${{ matrix.runtime }}.json" --stable-version "$OCTETLEDGER_APP_BASELINE" --all-protocols
 
       - name: Retain macOS validation evidence
         if: always()

@@ -44,15 +44,82 @@ internal static class AnalyticsScenario
             var threadBytes = GC.GetAllocatedBytesForCurrentThread();
             var elapsed = Stopwatch.StartNew();
             var result = analytics.ReadAsync(query).GetAwaiter().GetResult();
-            metrics.Add(new { elapsedMs = elapsed.Elapsed.TotalMilliseconds,
-                callerAllocatedBytes = GC.GetAllocatedBytesForCurrentThread() - threadBytes, intervals = result.Intervals.Count });
+            metrics.Add(new
+            {
+                elapsedMs = elapsed.Elapsed.TotalMilliseconds,
+                callerAllocatedBytes = GC.GetAllocatedBytesForCurrentThread() - threadBytes,
+                intervals = result.Intervals.Count
+            });
         }
+        using var process = Process.GetCurrentProcess();
+        var today = AnalyticsCalendar.Resolve(AnalyticsPreset.Today, at == midnight ? at.AddMinutes(-1) : at, TimeZoneInfo.Utc);
+        var previous = AnalyticsCalendar.Reference(today, AnalyticsPreset.Today, AnalyticsReference.Previous);
+        var budgets = new NetworkBudgetStore(Path.Combine(root, "budgets.json"));
+        var operations = new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            ["statistics"] = Measure(() => analytics.ReadAsync(query).GetAwaiter().GetResult().Intervals.Count),
+            ["comparison"] = Measure(() => analytics.CompareAsync(today, previous, query.Scope, at).GetAwaiter().GetResult()
+                .Current.Observed is null ? 0 : 1),
+            ["applicationRanking"] = Measure(() => apps.RankApplicationsAsync(new(period.Start, period.End))
+                .GetAwaiter().GetResult().Items.Count),
+            ["forecast"] = Measure(() => TrafficForecast.EstimateAsync(analytics, today, query.Scope, at)
+                .GetAwaiter().GetResult().EstimatedEndVolume is null ? 0 : 1),
+            ["budgetsPreview"] = Measure(() => new NetworkBudgetService(analytics, budgets).EvaluateAsync(at, persistAlerts: false)
+                .GetAwaiter().GetResult().Count)
+        };
+        var export = new AnalyticsReport(report, Applications: rank.Items, ApplicationCoverage: rank.Coverage);
+        foreach (var format in new[] { AnalyticsReportFormat.Json, AnalyticsReportFormat.Csv, AnalyticsReportFormat.Html })
+        {
+            operations[format.ToString()] = Measure(() =>
+            {
+                using var output = new FileStream(Path.Combine(root, "report-test.tmp"), FileMode.CreateNew, FileAccess.Write,
+                    FileShare.None, 4096, FileOptions.DeleteOnClose);
+                AnalyticsReportWriter.WriteAsync(output, export, format).GetAwaiter().GetResult();
+                return output.Length;
+            });
+        }
+        process.Refresh();
         Console.WriteLine(JsonSerializer.Serialize(new
         {
-            days, appCount, at, bytes = report.Observed?.Total, interfaceDbBytes = new FileInfo(path).Length,
-            applicationRowsOnFirstPage = rank.Items.Count, metrics
+            days,
+            appCount,
+            at,
+            bytes = report.Observed?.Total,
+            interfaceDbBytes = new FileInfo(path).Length,
+            applicationRowsOnFirstPage = rank.Items.Count,
+            metrics,
+            operations,
+            applicationDbBytes = File.Exists(Path.Combine(root, "octetledger-apps.db"))
+                ? new FileInfo(Path.Combine(root, "octetledger-apps.db")).Length : 0,
+            budgetFileBytes = new FileInfo(Path.Combine(root, "budgets.json")).Length,
+            peakWorkingSetBytes = process.PeakWorkingSet64,
+            totalCpuMs = process.TotalProcessorTime.TotalMilliseconds
         }));
         return report.Observed is { Total: > 0 } ? 0 : 1;
+
+        object[] Measure(Func<long> action)
+        {
+            var samples = new object[5];
+            for (var sample = 0; sample < samples.Length; sample++)
+            {
+                process.Refresh();
+                var cpu = process.TotalProcessorTime;
+                var allocated = GC.GetTotalAllocatedBytes(precise: true);
+                var elapsed = Stopwatch.StartNew();
+                var size = action();
+                elapsed.Stop();
+                var allocatedBytes = GC.GetTotalAllocatedBytes(precise: true) - allocated;
+                process.Refresh();
+                samples[sample] = new
+                {
+                    elapsedMs = elapsed.Elapsed.TotalMilliseconds,
+                    cpuMs = (process.TotalProcessorTime - cpu).TotalMilliseconds,
+                    allocatedBytes,
+                    result = size
+                };
+            }
+            return samples;
+        }
     }
 
     private static void SeedInterfaceHistory(string path, DateTimeOffset start, DateTimeOffset rawStart, DateTimeOffset end)
