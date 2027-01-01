@@ -12,9 +12,11 @@ native OS interface counters, stores only counter differences in SQLite, and tur
 hourly, daily, monthly, budget, comparison, and dashboard views. Its shared, versioned engine
 (`OctetLedger.Core`, MIT license) supports x64 and ARM64 across all three operating systems.
 
-**Version 0.16.0 is the published stable release.** The unpublished 0.17.0 candidate adds a shared
-statistics engine, local budgets and forecasts, and a redesigned dashboard. See the
-[analytics CLI guide](docs/analytics-cli-v0.17.0.md) and [candidate notes](docs/release-notes/v0.17.0.md).
+OctetLedger 0.17.0 adds advanced statistics, period comparisons, rankings, an activity calendar,
+multiple budgets, on-demand local alerts, and forecasts for network and interface usage. The
+redesigned dashboard and CLI use the same Core analytics and support text, JSON, CSV, and HTML
+reports. See the [analytics CLI guide](docs/analytics-cli-v0.17.0.md) and
+[release notes](docs/release-notes/v0.17.0.md).
 
 ## Why OctetLedger?
 
@@ -280,7 +282,7 @@ together; an interrupted operation is retried without adding the same traffic tw
 daily totals remain available. Vacuuming is still an explicit command, not an automatic daily task.
 
 `dashboard` serves the local dashboard at the exact loopback URL it prints, including any
-custom port. The 0.17.0 development dashboard separates Overview, History, Interfaces,
+custom port. The 0.17.0 dashboard separates Overview, History, Interfaces,
 Applications, Budgets and Reports. Budget management requires same-origin JSON requests.
 The dashboard serves embedded assets and `--data-dir` selects isolated histories and settings.
 Portable data directories deliberately do not control the registered per-user collector: use

@@ -1,6 +1,8 @@
 # Octelyo integration with OctetLedger Core 0.17.0
 
-This guide covers the unpublished qualification candidate. Use an isolated Octelyo profile and its own data paths.
+The MIT-licensed `OctetLedger.Core.0.17.0.nupkg` targets .NET 10. It depends on
+`Microsoft.Data.Sqlite` 10.0.16 and `Microsoft.Diagnostics.Tracing.TraceEvent` 3.2.6.
+Use an isolated Octelyo profile and explicit paths for both histories and the budget file.
 
 ## Shared interfaces
 
@@ -9,6 +11,7 @@ This guide covers the unpublished qualification candidate. Use an isolated Octel
 - `TrafficAnalytics.ReadAsync` returns byte counts, calendar and sample means, complete-interval distribution, ordered intervals and ranked interfaces. `CompareAsync` exposes requested and effective comparison windows and the measurement coverage of each. One `TrafficStore` instance serves one request at a time.
 - `AnalyticsCalendar` resolves half-open zoned dates and ISO weeks. `BudgetCycle.At` also resolves billing and fixed periods.
 - `TrafficForecast.EstimateAsync` is local and deterministic for a fixed history and as-of time. Use nullable estimates and expose the returned method, history and unavailable reason.
+- Forecasts are available for network and interface scopes with sufficient complete history. Application scopes have no forecast in this version.
 - `NetworkBudgetStore` and `NetworkBudgetService` operate on an explicit budget path, independent of SQLite. Evaluate with `persistAlerts: false` for a read-only preview. Call the default evaluation mode to record local current-cycle events. Copy budget backups with profile backups.
 - `AnalyticsReport` is presentation independent. `AnalyticsReportWriter` writes UTF-8 text, JSON schema version 1, CSV or standalone printable HTML to a caller-owned stream.
 

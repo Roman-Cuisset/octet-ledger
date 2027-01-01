@@ -27,14 +27,16 @@ This document is the permanent reference for **OctetLedger** functional parity a
 
 ### v0.17.0 native analytics qualification
 
-The unpublished candidate `2793c0105e79ceaa70db960543f24ca60a73bfdc` passed the pinned
+Qualified source `2793c0105e79ceaa70db960543f24ca60a73bfdc` passed the pinned
 .NET 10.0.405 build, formatting, native tests and packaged profile checks across Windows,
 Linux and macOS on x64 and ARM64. The Linux ARM64 Chromium tests ran separately on
 Ubuntu 22.04 ARM64 with the browser sandbox enabled. The application providers retain the
 platform coverage and permission limits in the v0.16.0 table. The base suites recorded
 2,326 passing tests, eight Windows-only skips on Unix, and no failures. The packaged updater
 and collector lock checks contributed eight additional native passes. Both Windows targets
-completed the 23-step installation lifecycle. [Native run](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/53064779242) · [Analytics architecture](architecture-v0.17.0.md).
+completed the 23-step installation lifecycle. The total was 2,334 passes, eight skips and
+zero failures. Low disk space was simulated. Physical disk exhaustion and power loss were
+outside the test scope. [Native run](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/53064779242) · [Analytics architecture](architecture-v0.17.0.md).
 
 ### v0.16.0 application traffic and upgrade qualification
 

@@ -1,4 +1,4 @@
-# Analytics CLI · 0.17.0 candidate
+# Analytics CLI · 0.17.0
 
 ```text
 octetledger stats --period week --granularity hour

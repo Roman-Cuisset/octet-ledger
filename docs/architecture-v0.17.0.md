@@ -1,6 +1,6 @@
 # OctetLedger 0.17.0 architecture
 
-OctetLedger 0.17.0 is an unpublished qualification candidate. Version 0.16.0 is the stable release.
+OctetLedger 0.17.0 adds a shared analytics engine for the CLI, the local dashboard, and Core consumers.
 
 ## Design
 
