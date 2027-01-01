@@ -376,7 +376,10 @@ jobs:
           for candidate in /usr/bin/google-chrome /usr/bin/chromium /usr/bin/chromium-browser /snap/bin/chromium; do
             if [[ -x "$candidate" ]]; then BROWSER="$candidate"; break; fi
           done
-          if [[ -z "$BROWSER" && "$GITHUB_REF_NAME" =~ ^qualification/0\.1[67]\.0$ ]]; then
+          if [[ "$RUNNER_ARCH" == ARM64 && "$GITHUB_REF_NAME" == "qualification/0.17.0" ]]; then
+            echo "The same candidate runs its Chromium suite separately on the native Ubuntu 22.04 ARM64 runner."
+            BROWSER=""
+          elif [[ -z "$BROWSER" && "$GITHUB_REF_NAME" =~ ^qualification/0\.1[67]\.0$ ]]; then
             export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ol-chromium"
             if timeout 240s npx --yes playwright@1.57.0 install --with-deps --no-shell chromium; then
               BROWSER="$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -name chrome -print -quit)"
@@ -466,7 +469,7 @@ jobs:
           if-no-files-found: error
 
   linux-arm64-browser:
-    if: ${{ inputs.only_linux_arm64 == true && inputs.linux_arm64_browser_only == true }}
+    if: ${{ (inputs.only_linux_arm64 == true && inputs.linux_arm64_browser_only == true) || (github.ref_name == 'qualification/0.17.0' && inputs.only_linux_arm64 != true && inputs.only_osx_x64 != true && inputs.only_osx_arm64 != true) }}
     runs-on: ubuntu-22.04-arm
     steps:
       - name: Check out qualification source
