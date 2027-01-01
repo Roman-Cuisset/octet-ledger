@@ -1,4 +1,6 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace OctetLedger.Cli;
 
@@ -14,8 +16,9 @@ internal static class DashboardHttp
             return HttpStatusCode.BadRequest;
         }
 
-        if (request.HttpMethod is not ("GET" or "HEAD")) return HttpStatusCode.MethodNotAllowed;
-        if (request.HasEntityBody) return HttpStatusCode.BadRequest;
+        var mutation = request.Url?.AbsolutePath == "/api/budget-action" && request.HttpMethod == "POST";
+        if (!mutation && request.HttpMethod is not ("GET" or "HEAD")) return HttpStatusCode.MethodNotAllowed;
+        if (!mutation && request.HasEntityBody) return HttpStatusCode.BadRequest;
 
         var origin = request.Headers["Origin"];
         if ((origin is not null && origin != address.GetLeftPart(UriPartial.Authority)) ||
@@ -24,6 +27,12 @@ internal static class DashboardHttp
             return HttpStatusCode.Forbidden;
         }
 
+        if (!mutation) return HttpStatusCode.OK;
+        if (origin != address.GetLeftPart(UriPartial.Authority) || request.Headers["X-OctetLedger-Action"] != "budget")
+            return HttpStatusCode.Forbidden;
+        if (request.ContentLength64 > 16_384) return HttpStatusCode.RequestEntityTooLarge;
+        if (request.ContentLength64 <= 0 || request.ContentType?.Split(';', 2)[0].Trim() != "application/json")
+            return HttpStatusCode.BadRequest;
         return HttpStatusCode.OK;
     }
 
@@ -36,4 +45,8 @@ internal static class DashboardHttp
         response.Headers["X-Content-Type-Options"] = "nosniff";
         response.Headers["X-Frame-Options"] = "DENY";
     }
+
+    internal static bool HasBudgetKey(HttpListenerRequest request, string? key) =>
+        key is not null && request.Headers["X-OctetLedger-Access"] is { Length: 48 } supplied &&
+        CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(supplied));
 }

@@ -63,6 +63,7 @@ internal static class Program
 
     public static int Main(string[] args)
     {
+        if (args.FirstOrDefault() == "analytics") return AnalyticsScenario.Run(args[1..]);
         var outputPath = ReadOption(args, "--output") ?? "benchmark-results.json";
         var label = ReadOption(args, "--label") ?? "v0.13.0";
         var mode = ReadOption(args, "--mode") ?? "m1"; // "m1" or "full"

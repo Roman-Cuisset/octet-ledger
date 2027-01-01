@@ -25,6 +25,19 @@ This document is the permanent reference for **OctetLedger** functional parity a
 | **D** | Deferred to a planned future release (not missing permanently; see roadmap version) |
 | **N/A** | Not applicable for a demonstrated technical/OS reason |
 
+### v0.17.0 native analytics qualification
+
+Qualified source `2793c0105e79ceaa70db960543f24ca60a73bfdc` passed the pinned
+.NET 10.0.405 build, formatting, native tests and packaged profile checks across Windows,
+Linux and macOS on x64 and ARM64. The Linux ARM64 Chromium tests ran separately on
+Ubuntu 22.04 ARM64 with the browser sandbox enabled. The application providers retain the
+platform coverage and permission limits in the v0.16.0 table. The base suites recorded
+2,326 passing tests, eight Windows-only skips on Unix, and no failures. The packaged updater
+and collector lock checks contributed eight additional native passes. Both Windows targets
+completed the 23-step installation lifecycle. The total was 2,334 passes, eight skips and
+zero failures. Low disk space was simulated. Physical disk exhaustion and power loss were
+outside the test scope. [Native run](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/53064779242) · [Analytics architecture](architecture-v0.17.0.md).
+
 ### v0.16.0 application traffic and upgrade qualification
 
 Qualified source `1fda60fda7a07863fea7602f1d41346dfc5787aa`. The detailed tables below describe the v0.15.0 baseline. Native qualification used the exact self-contained v0.16.0 archives, ten concurrent IPv4 TCP workloads and separate IPv6 and UDP probes as applicable. [Main run](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52965129831) · [Linux ARM64](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52965760536) · [Linux ARM64 browser tests](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/52967976839) · [Apple Silicon](https://github.com/Roman-Cuisset/octet-ledger/actions/runs/53001149212/job/164107408275).

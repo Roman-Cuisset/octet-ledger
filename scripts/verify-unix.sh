@@ -249,7 +249,7 @@ BASELINE_VERSION="${OCTETLEDGER_BASELINE_VERSION:-0.14.0}"
 echo "=== MIGRATION v$BASELINE_VERSION -> candidate (via install-unix.sh) ==="
 MIG_STATUS="skipped"
 BASELINE_DIR="$WORK"
-if [[ "$BASELINE_VERSION" == "0.15.0" ]]; then
+if [[ "$BASELINE_VERSION" == "0.15.0" || "$BASELINE_VERSION" == "0.16.0" ]]; then
     BASELINE_DIR="$PWD/artifacts/stable-release"
     mkdir -p "$BASELINE_DIR"
 fi
@@ -301,10 +301,12 @@ PY
     MIG_STATUS="passed"
 fi
 echo "MIGRATION_FROM_$BASELINE_VERSION=$MIG_STATUS" | tee "$EVIDENCE_DIR/migration-status-$RUNTIME.txt"
-if [[ "$BASELINE_VERSION" == "0.15.0" ]]; then test "$MIG_STATUS" = "passed"; fi
+if [[ "$BASELINE_VERSION" == "0.15.0" || "$BASELINE_VERSION" == "0.16.0" ]]; then test "$MIG_STATUS" = "passed"; fi
 
 echo "=== DASHBOARD HTTP CHECK (headless-safe) ==="
-env -u DISPLAY -u WAYLAND_DISPLAY "$BIN" dashboard --no-open --port 18765 --data-dir "$DATA_DIR" >"$EVIDENCE_DIR/dashboard-$RUNTIME.log" 2>&1 &
+DASHBOARD_STARTUP="$WORK/dashboard-startup.log"
+DASHBOARD_EVIDENCE="$EVIDENCE_DIR/dashboard-$RUNTIME.log"
+env -u DISPLAY -u WAYLAND_DISPLAY "$BIN" dashboard --no-open --port 18765 --data-dir "$DATA_DIR" >"$DASHBOARD_STARTUP" 2>&1 &
 DPID=$!
 READY=0
 for _ in $(seq 1 20); do
@@ -316,13 +318,15 @@ for _ in $(seq 1 20); do
 done
 if [[ "$READY" -ne 1 ]]; then
     echo "Dashboard failed to respond within 20s" >&2
-    cat "$EVIDENCE_DIR/dashboard-$RUNTIME.log" >&2 || true
+    sed -E 's/#access=[[:xdigit:]]{48}/#access=[redacted]/g' "$DASHBOARD_STARTUP" >"$DASHBOARD_EVIDENCE"
+    cat "$DASHBOARD_EVIDENCE" >&2 || true
     exit 1
 fi
 curl -fsS http://127.0.0.1:18765/api/data > "$EVIDENCE_DIR/dashboard-api-$RUNTIME.json"
 kill "$DPID" 2>/dev/null || true
 wait "$DPID" 2>/dev/null || true
 DPID=""
+sed -E 's/#access=[[:xdigit:]]{48}/#access=[redacted]/g' "$DASHBOARD_STARTUP" >"$DASHBOARD_EVIDENCE"
 echo "DASHBOARD_HTTP=OK"
 
 echo "=== COLLECTOR RSS & CPU (10s interval=2s) ==="

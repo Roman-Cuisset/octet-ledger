@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Data.Sqlite;
 
@@ -31,12 +32,13 @@ public sealed record AppTrafficCoverageSummary(
     long? ReportedEventsLost, long OverflowObservations);
 
 /// <summary>Optional application history. The interface history and its SQLite v7 schema are independent.</summary>
-public sealed class ApplicationTrafficHistory
+public sealed partial class ApplicationTrafficHistory
 {
     private const int ApplicationId = 0x4F4C4150; // OLAP
     private const int SchemaVersion = 1;
     private readonly string path;
     private readonly string legacyPath;
+    private readonly Lock publicationGate = new();
 
     public static int CurrentSchemaVersion => SchemaVersion;
 
@@ -58,6 +60,16 @@ public sealed class ApplicationTrafficHistory
                 row.HourUtc != ApplicationTrafficAggregation.Hour(row.HourUtc)))
             throw new ArgumentException("Invalid application traffic publication.", nameof(batch));
 
+        // Serialize callers sharing this history instance before SQLite arbitrates
+        // with readers and other processes. Parallel retries retain their batch ID.
+        lock (publicationGate)
+        {
+            AppendPublication(batch);
+        }
+    }
+
+    private void AppendPublication(AppTrafficBatch batch)
+    {
         using var connection = OpenWrite();
         using var transaction = connection.BeginTransaction();
         using var publication = Command(connection, """
@@ -187,9 +199,11 @@ public sealed class ApplicationTrafficHistory
         CreatePrivateFile(fullPath, FileMode.CreateNew);
         try
         {
-            using var source = OpenRead();
-            using var target = Connect(fullPath, SqliteOpenMode.ReadWrite);
-            source.BackupDatabase(target);
+            lock (publicationGate)
+            {
+                CopySnapshot(fullPath);
+            }
+            using var target = Connect(fullPath, SqliteOpenMode.ReadOnly);
             var check = CheckIntegrity(target);
             if (!check.IsHealthy)
                 throw new InvalidDataException($"Application traffic archive failed its integrity check: {string.Join(", ", check.Messages)}");
@@ -198,6 +212,27 @@ public sealed class ApplicationTrafficHistory
         {
             File.Delete(fullPath);
             throw;
+        }
+    }
+
+    private void CopySnapshot(string destination)
+    {
+        var elapsed = Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                using var source = OpenRead();
+                using var target = Connect(destination, SqliteOpenMode.ReadWrite);
+                source.BackupDatabase(target);
+                return;
+            }
+            catch (SqliteException error) when (error.SqliteErrorCode is 5 or 6 && elapsed.Elapsed < TimeSpan.FromSeconds(5))
+            {
+                // BackupDatabase can return BUSY immediately when another process is publishing.
+                // Discard both connections before retrying the snapshot.
+                Thread.Sleep(50);
+            }
         }
     }
 
@@ -278,14 +313,9 @@ public sealed class ApplicationTrafficHistory
             cancellationToken.ThrowIfCancellationRequested();
             using var connection = OpenRead();
             var legacy = "";
-            if (File.Exists(legacyPath))
+            if (AttachLegacy(connection))
             {
-                using var attach = Command(connection, "ATTACH DATABASE $file AS legacy;");
-                Add(attach, ("$file", new Uri(legacyPath).AbsoluteUri + "?mode=ro"));
-                attach.ExecuteNonQuery();
-                using var check = Command(connection, "SELECT 1 FROM legacy.sqlite_schema WHERE name = 'application_traffic_hour' AND type = 'table';");
-                if (check.ExecuteScalar() is not null)
-                    legacy = """
+                legacy = """
                         UNION ALL
                         SELECT 'legacy:' || process_name, process_name, 4, NULL, 'windows-etw-legacy', 1,
                                bytes_received, bytes_sent, unixepoch(substr(hour_utc, 1, 19))
@@ -439,15 +469,22 @@ public sealed class ApplicationTrafficHistory
 
     private static List<T> Read<T>(SqliteCommand command, Func<SqliteDataReader, T> project, CancellationToken token)
     {
-        token.ThrowIfCancellationRequested();
-        using var reader = command.ExecuteReader();
-        var rows = new List<T>();
-        while (reader.Read())
+        using var progress = SqliteReadCancellation.Observe(command, token);
+        try
         {
-            token.ThrowIfCancellationRequested();
-            rows.Add(project(reader));
+            using var reader = command.ExecuteReader();
+            var rows = new List<T>();
+            while (reader.Read())
+            {
+                token.ThrowIfCancellationRequested();
+                rows.Add(project(reader));
+            }
+            return rows;
         }
-        return rows;
+        catch (SqliteException error) when (token.IsCancellationRequested && error.SqliteErrorCode == SqliteReadCancellation.Interrupted)
+        {
+            throw new OperationCanceledException(token);
+        }
     }
 
     private static TrafficApplication ReadApplication(SqliteDataReader reader) =>

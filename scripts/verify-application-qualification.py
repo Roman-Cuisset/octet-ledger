@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import runpy
 import socket
 import sqlite3
 import statistics
@@ -122,11 +123,11 @@ def capture_workload(candidate, profile, script, workers=10):
     }
 
 
-def fetch_stable(runtime, directory):
+def fetch_stable(runtime, directory, version, package_directory):
     extension = "zip" if runtime.startswith("win-") else "tar.gz"
-    name = f"OctetLedger-0.15.0-{runtime}.{extension}"
-    base = "https://github.com/Roman-Cuisset/octet-ledger/releases/download/v0.15.0/"
-    package = Path("artifacts/stable-release") / name
+    name = f"OctetLedger-{version}-{runtime}.{extension}"
+    base = f"https://github.com/Roman-Cuisset/octet-ledger/releases/download/v{version}/"
+    package = package_directory / name
     checksum = package.with_name(name + ".sha256")
     if package.is_file() and checksum.is_file():
         expected = checksum.read_text(encoding="ascii").split()[0].lower()
@@ -143,8 +144,8 @@ def fetch_stable(runtime, directory):
     return target
 
 
-def verify_profile(candidate, stable, profile):
-    assert run(stable, profile, "--version") == "OctetLedger 0.15.0"
+def verify_profile(candidate, stable, profile, stable_version):
+    assert run(stable, profile, "--version") == f"OctetLedger {stable_version}"
     run(stable, profile, "collect")
     primary = profile / "octetledger.db"
     history = profile / "octetledger-apps.db"
@@ -229,6 +230,8 @@ def main():
     parser.add_argument("runtime")
     parser.add_argument("evidence", type=Path)
     parser.add_argument("--all-protocols", action="store_true")
+    parser.add_argument("--stable-version", choices=("0.15.0", "0.16.0"), default="0.15.0")
+    parser.add_argument("--stable-packages", type=Path, default=Path("artifacts/stable-release"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="octetledger-m2-package-") as temp:
         directory = Path(temp)
@@ -237,8 +240,11 @@ def main():
         expected_arch = args.runtime.split("-")[1]
         machine_arch = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}[platform.machine().lower()]
         assert read_native_architecture(candidate, args.runtime) == expected_arch == machine_arch
-        stable = fetch_stable(args.runtime, directory)
-        result = verify_profile(candidate, stable, directory / "isolated profile")
+        stable = fetch_stable(args.runtime, directory, args.stable_version, args.stable_packages)
+        result = verify_profile(candidate, stable, directory / "isolated profile", args.stable_version)
+        if args.stable_version == "0.16.0":
+            analytics = runpy.run_path(str(Path(__file__).with_name("verify-analytics-qualification.py")))
+            result["analytics"] = analytics["verify"](candidate, stable, directory, run, sha256)
         result.update(runtime=args.runtime, architecture=machine_arch, packageSha256=sha256(args.candidate_archive))
         args.evidence.parent.mkdir(parents=True, exist_ok=True)
         args.evidence.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

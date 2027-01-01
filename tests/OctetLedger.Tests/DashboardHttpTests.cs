@@ -11,6 +11,9 @@ public sealed class DashboardHttpTests
     [InlineData("/", "text/html")]
     [InlineData("/dashboard.css", "text/css")]
     [InlineData("/dashboard.js", "text/javascript")]
+    [InlineData("/analysis", "text/html")]
+    [InlineData("/analysis.css", "text/css")]
+    [InlineData("/analysis.js", "text/javascript")]
     [InlineData("/api/data", "application/json")]
     public async Task LoopbackGetAndHeadServeTheCorrectRepresentation(string path, string mediaType)
     {
@@ -65,6 +68,25 @@ public sealed class DashboardHttpTests
         using var response = await dashboard.Client.SendAsync(request);
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Equal(0, dashboard.DataReads);
+    }
+
+    [Theory]
+    [InlineData(false, true, false, HttpStatusCode.Forbidden)]
+    [InlineData(true, false, false, HttpStatusCode.Forbidden)]
+    [InlineData(true, true, false, HttpStatusCode.Forbidden)]
+    [InlineData(true, true, true, HttpStatusCode.RequestEntityTooLarge)]
+    public async Task BudgetWritesRequireSameOriginActionAndBoundedJson(bool origin, bool action, bool tooLarge,
+        HttpStatusCode expected)
+    {
+        await using var dashboard = new Fixture();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/budget-action")
+        {
+            Content = new StringContent(tooLarge ? new string(' ', 16_385) : "{}", Encoding.UTF8, "application/json")
+        };
+        if (origin) request.Headers.Add("Origin", dashboard.Address.GetLeftPart(UriPartial.Authority));
+        if (action) request.Headers.Add("X-OctetLedger-Action", "budget");
+        using var response = await dashboard.Client.SendAsync(request);
+        Assert.Equal(expected, response.StatusCode);
     }
 
     [Fact]

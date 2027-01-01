@@ -242,6 +242,25 @@ internal static class TrafficDatabaseSchema
 
     internal static int ReadVersion(SqliteConnection connection) => ReadPragma(connection, null, "user_version");
 
+    internal static void InitializeEmptyAnalyticsDatabase(SqliteConnection connection)
+    {
+        using var transaction = connection.BeginTransaction();
+        Execute(connection, transaction, V7SchemaDdl);
+        Execute(connection, transaction, $"PRAGMA application_id = {ApplicationId}; PRAGMA user_version = {CurrentVersion};");
+        transaction.Commit();
+    }
+
+    internal static void ValidateAnalyticsDatabase(SqliteConnection connection)
+    {
+        using var transaction = connection.BeginTransaction(deferred: true);
+        if (ReadPragma(connection, transaction, "user_version") != CurrentVersion ||
+            ReadPragma(connection, transaction, "application_id") != ApplicationId)
+            throw new InvalidDataException($"Analytics requires an OctetLedger OLDG v{CurrentVersion} history.");
+        if (FindV7SchemaProblem(connection, transaction, ReadUserTables(connection, transaction)) is { } problem)
+            throw new InvalidDataException(problem);
+        transaction.Commit();
+    }
+
     internal static IReadOnlyList<string> Validate(SqliteConnection connection)
     {
         var messages = new List<string>();

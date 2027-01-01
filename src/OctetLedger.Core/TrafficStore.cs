@@ -9,26 +9,34 @@ public sealed partial class TrafficStore : IDisposable
     private static ReadOnlySpan<byte> SqliteHeaderMagic => "SQLite format 3\0"u8;
     private readonly SqliteConnection connection;
 
-    public TrafficStore(string? databasePath = null)
+    public TrafficStore(string? databasePath = null) : this(databasePath, false) { }
+
+    /// <summary>Opens an existing OLDG v7 history for analysis without migrating or creating files.</summary>
+    public static TrafficStore OpenAnalytics(string? databasePath = null) => new(databasePath, true);
+
+    private TrafficStore(string? databasePath, bool readOnly)
     {
         DatabasePath = databasePath ?? AppDataPaths.DatabasePath;
         var directory = Path.GetDirectoryName(DatabasePath);
-        if (!string.IsNullOrEmpty(directory))
+        if (!readOnly && !string.IsNullOrEmpty(directory))
         {
             Directory.CreateDirectory(directory);
         }
 
+        var empty = readOnly && !File.Exists(DatabasePath);
         connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
-            DataSource = DatabasePath,
-            Mode = SqliteOpenMode.ReadWriteCreate,
+            DataSource = empty ? ":memory:" : DatabasePath,
+            Mode = empty ? SqliteOpenMode.Memory : readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWriteCreate,
             Cache = SqliteCacheMode.Private,
             Pooling = false
         }.ToString());
         try
         {
             connection.Open();
-            TrafficDatabaseSchema.Initialize(connection);
+            if (empty) TrafficDatabaseSchema.InitializeEmptyAnalyticsDatabase(connection);
+            else if (readOnly) TrafficDatabaseSchema.ValidateAnalyticsDatabase(connection);
+            else TrafficDatabaseSchema.Initialize(connection);
         }
         catch
         {

@@ -7,7 +7,10 @@ internal static class DashboardAssets
         {
             ["/"] = (Read("index.html"), "text/html; charset=utf-8"),
             ["/dashboard.css"] = (Read("dashboard.css"), "text/css; charset=utf-8"),
-            ["/dashboard.js"] = (Read("dashboard.js"), "text/javascript; charset=utf-8")
+            ["/dashboard.js"] = (Read("dashboard.js"), "text/javascript; charset=utf-8"),
+            ["/analysis"] = (Read("analysis.html"), "text/html; charset=utf-8"),
+            ["/analysis.css"] = (Read("analysis.css"), "text/css; charset=utf-8"),
+            ["/analysis.js"] = (Read("analysis.js"), "text/javascript; charset=utf-8")
         };
 
     private static byte[] Read(string filename)

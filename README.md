@@ -12,6 +12,12 @@ native OS interface counters, stores only counter differences in SQLite, and tur
 hourly, daily, monthly, budget, comparison, and dashboard views. Its shared, versioned engine
 (`OctetLedger.Core`, MIT license) supports x64 and ARM64 across all three operating systems.
 
+OctetLedger 0.17.0 adds advanced statistics, period comparisons, rankings, an activity calendar,
+multiple budgets, on-demand local alerts, and forecasts for network and interface usage. The
+redesigned dashboard and CLI use the same Core analytics and support text, JSON, CSV, and HTML
+reports. See the [analytics CLI guide](docs/analytics-cli-v0.17.0.md) and
+[release notes](docs/release-notes/v0.17.0.md).
+
 ## Why OctetLedger?
 
 | | OctetLedger |
@@ -275,10 +281,10 @@ restart or a concurrent collector. Archiving, raw-row removal, and observation a
 together; an interrupted operation is retried without adding the same traffic twice. Historical
 daily totals remain available. Vacuuming is still an explicit command, not an automatic daily task.
 
-`dashboard` serves a read-only dashboard on `http://127.0.0.1:8765`. Open the exact loopback URL
-printed by the command, including any custom port. The dashboard accepts GET and HEAD and serves
-its embedded HTML, CSS, and JavaScript locally. `--data-dir` selects an isolated database and
-settings directory for portable use.
+`dashboard` serves the local dashboard at the exact loopback URL it prints, including any
+custom port. The 0.17.0 dashboard separates Overview, History, Interfaces,
+Applications, Budgets and Reports. Budget management requires same-origin JSON requests.
+The dashboard serves embedded assets and `--data-dir` selects isolated histories and settings.
 Portable data directories deliberately do not control the registered per-user collector: use
 explicit `collect` calls or keep `monitor` running with the same `--data-dir`.
 On Windows, the default data root honors a nonempty `LOCALAPPDATA` environment variable; registered
@@ -356,7 +362,8 @@ Installation always requires the explicit `update install` command.
 
 `database export` and automatic backups cover the interface database, including any legacy ETW
 rows stored there. Use `database backup-profile` to save both databases to a new directory.
-It creates independently consistent SQLite snapshots.
+It creates independently consistent SQLite snapshots and includes the v0.17.0 budget file when
+present. Use `budget backup` for a separate budget and alert-state snapshot.
 
 ```powershell
 octetledger database export D:\Backups\octetledger.db

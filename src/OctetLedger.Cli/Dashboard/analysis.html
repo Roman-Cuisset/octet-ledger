@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>OctetLedger · Analytics</title>
+<link rel="stylesheet" href="/analysis.css">
+<script src="/analysis.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell">
+  <aside class="rail">
+    <a class="brand" href="#overview"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>OctetLedger</a>
+    <nav aria-label="Dashboard">
+      <a href="#overview" aria-current="page">Overview</a><a href="#history">History</a>
+      <a href="#interfaces">Interfaces</a><a href="#applications">Applications</a>
+      <a href="#budgets">Budgets</a><a href="#reports">Reports</a>
+    </nav>
+    <a href="/" class="collection-link">Collection details</a>
+  </aside>
+  <main id="main">
+    <header class="page-header">
+      <div><h1 id="page-title" tabindex="-1">Overview</h1><p id="page-subtitle">Observed traffic, recent activity and budgets.</p></div>
+      <label class="theme">Theme<select id="theme"><option value="auto">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+    </header>
+    <form class="filters" id="period-form">
+      <label>Period<select id="period"><option value="today">Today</option><option value="week">This week</option><option value="month" selected>This month</option><option value="year">This year</option><option value="all-time">All history</option><option value="custom">Custom dates</option></select></label>
+      <label>Resolution<select id="resolution"><option value="auto">Automatic</option><option value="hour">Hourly</option><option value="day">Daily</option><option value="week">Weekly</option><option value="month">Monthly</option><option value="year">Yearly</option><option value="total">Total</option></select></label>
+      <label>Time zone<input id="zone" maxlength="128" placeholder="System default"></label>
+      <label id="from-label" hidden>Start date<input id="from" type="date"></label>
+      <label id="to-label" hidden>End date (exclusive)<input id="to" type="date"></label>
+      <label id="reference-label" hidden>Compare with<select id="reference"><option value="previous">Previous period</option><option value="previous-year">Same period last year</option><option value="custom">Custom reference</option></select></label>
+      <label id="reference-from-label" hidden>Reference start<input id="reference-from" type="date"></label>
+      <label id="reference-to-label" hidden>Reference end (exclusive)<input id="reference-to" type="date"></label>
+      <label id="full-label" class="check" hidden><input id="full-reference" type="checkbox">Full reference period</label>
+      <button type="submit" class="button primary">Apply</button>
+    </form>
+    <p id="request-state" role="status" class="status" aria-live="polite"></p>
+    <section id="analysis-panel" aria-label="Traffic analysis" hidden>
+      <dl class="metrics" id="metrics"></dl>
+      <section class="panel" aria-labelledby="traffic-title">
+        <div class="panel-header"><div><h2 id="traffic-title">Traffic over time</h2><p id="chart-range"></p></div>
+          <div class="legend"><span><i class="rx"></i>Received</span><span><i class="tx"></i>Sent</span><span><i class="missing"></i>Missing</span></div>
+        </div>
+        <div id="traffic-chart" class="chart"></div>
+        <p id="chart-help" class="note"></p>
+        <details id="series-details"><summary>Interval data</summary>
+          <div class="scroll-table" role="region" aria-label="Traffic interval data" tabindex="0">
+            <table><thead><tr><th scope="col">Interval</th><th scope="col">Received</th><th scope="col">Sent</th><th scope="col">Coverage</th></tr></thead><tbody id="series"></tbody></table>
+          </div>
+          <div id="series-pagination" class="actions"></div>
+        </details>
+      </section>
+      <div class="columns">
+        <section class="panel"><h2>Period comparison</h2><div id="comparison"></div></section>
+        <section class="panel"><h2>End-of-period forecast</h2><div id="forecast"></div></section>
+      </div>
+      <section class="panel" id="history-detail" hidden><h2>Activity calendar</h2><div class="heat" id="heat"></div><p id="heat-note" class="note"></p><dl id="distribution" class="facts"></dl></section>
+      <section class="panel" id="overview-budgets" hidden><div class="panel-header"><h2>Budgets</h2><a href="#budgets">Manage budgets</a></div><div id="budget-preview"></div></section>
+    </section>
+    <section id="interfaces-panel" class="panel" hidden><h2>Recorded interfaces</h2><p class="note">The network total follows the stored interface policy.</p>
+      <div class="scroll-table" role="region" aria-label="Network interfaces" tabindex="0"><table><thead><tr><th scope="col">Interface</th><th scope="col">Policy</th><th scope="col">Last observation</th><th scope="col">History</th></tr></thead><tbody id="interfaces"></tbody></table></div>
+      <p id="interface-gaps" class="note"></p>
+    </section>
+    <section id="applications-panel" class="panel" hidden><h2>Observed application traffic</h2>
+      <form class="filters inside" id="application-form">
+        <label>Search<input type="search" maxlength="256" id="application-search"></label>
+        <label>Period<select id="application-days"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option></select></label>
+        <label>Sort<select id="application-sort"><option value="total">Total usage</option><option value="received">Received</option><option value="sent">Sent</option><option value="name">Name</option></select></label>
+        <button class="button" type="submit">Apply</button>
+      </form>
+      <p id="application-coverage" class="note"></p>
+      <div class="scroll-table" role="region" aria-label="Application ranking" tabindex="0"><table><thead><tr><th scope="col">Application</th><th scope="col">Received</th><th scope="col">Sent</th><th scope="col">Source</th></tr></thead><tbody id="application-rows"></tbody></table></div>
+      <div class="actions"><button type="button" class="button" id="app-back">Previous</button><button type="button" class="button" id="app-next">Next</button></div>
+    </section>
+    <section id="budgets-panel" hidden>
+      <div class="toolbar"><button id="budget-add" class="button primary" type="button">New budget</button><button id="budget-evaluate" class="button" type="button">Check alerts</button></div>
+      <div id="budget-list" class="budget-grid"></div>
+      <section class="panel" id="editor" hidden><h2 id="editor-title">New budget</h2>
+        <form id="budget-form">
+          <div class="form-grid">
+            <label>Name<input name="name" maxlength="120" required></label>
+            <label>Limit<input name="limit" type="number" min="0.000000000001" step="any" required></label>
+            <label>Unit<select name="unit"><option value="gb">GB</option><option value="giB">GiB</option><option value="mb">MB</option><option value="miB">MiB</option><option value="kb">KB</option><option value="kiB">KiB</option><option value="tb">TB</option><option value="tiB">TiB</option><option value="bytes">Bytes</option></select></label>
+            <label>Direction<select name="direction"><option value="both">Received and sent</option><option value="received">Received</option><option value="sent">Sent</option></select></label>
+            <label>Scope<select name="kind"><option value="network">Network</option><option value="interface">Interface</option><option value="application">Application</option></select></label>
+            <label id="budget-identity-label" hidden>Identity<input name="identity" maxlength="512" list="budget-interfaces"></label>
+            <datalist id="budget-interfaces"></datalist>
+            <label id="budget-mechanism-label" hidden>Mechanism<input name="mechanism" maxlength="128"></label>
+            <label id="budget-app-scope-label" hidden>Application scope<select name="appScope"><option value="processTcpUdpPayload">ETW TCP/UDP payload</option><option value="tcpSocketPayloadCounters">TCP socket payload</option><option value="processSocketCounters">Process socket counters</option><option value="socketLevelEstimate">Socket estimate</option><option value="interfaceAttributed">Interface attributed</option><option value="unknown">Unknown</option></select></label>
+            <label>Cycle<select name="cycle"><option value="monthly">Monthly</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="yearly">Yearly</option><option value="billing">Billing</option><option value="fixed">Fixed</option></select></label>
+            <label>Start date<input name="start" type="date" required></label>
+            <label id="budget-end-label" hidden>End date (exclusive)<input name="end" type="date"></label>
+            <label>Time zone<input name="zone" maxlength="128" required></label>
+            <label>Alert thresholds (%)<input name="thresholds" maxlength="80" value="50, 75, 90, 100"></label>
+            <label class="check"><input name="enabled" type="checkbox" checked>Enabled</label>
+          </div>
+          <p class="form-message" id="budget-form-message" role="status"></p>
+          <div class="actions"><button class="button primary" type="submit">Save budget</button><button class="button" type="button" id="budget-cancel">Cancel</button></div>
+        </form>
+      </section>
+    </section>
+    <section id="reports-panel" class="panel" hidden>
+      <h2>Report contents</h2>
+      <form id="report-form">
+        <div class="form-grid">
+          <label>Interface ID<input name="interface" maxlength="512" list="budget-interfaces" placeholder="Network policy"></label>
+          <label>Format<select name="format"><option value="html">Printable HTML</option><option value="json">JSON</option><option value="csv">CSV</option><option value="text">Text</option></select></label>
+          <label class="check"><input name="section" value="comparison" type="checkbox">Comparison</label>
+          <label class="check"><input name="section" value="forecast" type="checkbox" checked>Forecast</label>
+          <label class="check"><input name="section" value="applications" type="checkbox">Applications</label>
+          <label class="check"><input name="section" value="budgets" type="checkbox">Budgets</label>
+          <label class="check"><input name="section" value="alerts" type="checkbox">Alerts</label>
+        </div>
+        <div class="actions"><button class="button" type="submit">Preview</button><a class="button primary" id="download-report" download>Download report</a></div>
+      </form>
+      <div id="report-preview"></div>
+    </section>
+  </main>
+</div>
+</body>
+</html>
