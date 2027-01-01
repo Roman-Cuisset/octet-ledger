@@ -95,8 +95,10 @@ public sealed class ApplicationTrafficHistoryTests : IDisposable
         Assert.Equal(2, (await history.ReadCoverageAsync(hour, hour.AddHours(1))).Count);
     }
 
-    [Fact]
-    public async Task ConcurrentPublicationsAreIdempotentAndBackupRestoresOnlyApplicationHistory()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConcurrentPublicationsAreIdempotentAndBackupRestoresOnlyApplicationHistory(bool separateBackupInstance)
     {
         var file = Path.Combine(directory, "apps.db");
         var backup = Path.Combine(directory, "apps-backup.db");
@@ -113,7 +115,8 @@ public sealed class ApplicationTrafficHistoryTests : IDisposable
             history.Append(batch with { Sequence = sequence });
             history.Append(batch with { Sequence = sequence });
         })).ToArray();
-        var snapshot = Task.Run(() => history.Backup(backup));
+        var snapshotSource = separateBackupInstance ? new ApplicationTrafficHistory(file, legacy) : history;
+        var snapshot = Task.Run(() => snapshotSource.Backup(backup));
         await Task.WhenAll(writers.Append(snapshot));
         Assert.Equal(40, Assert.Single(await history.ReadTopAsync(query)).BytesReceived);
         Assert.True(ApplicationTrafficHistory.CheckIntegrity(backup).IsHealthy);

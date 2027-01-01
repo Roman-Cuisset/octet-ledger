@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Data.Sqlite;
 
@@ -198,9 +199,11 @@ public sealed partial class ApplicationTrafficHistory
         CreatePrivateFile(fullPath, FileMode.CreateNew);
         try
         {
-            using var source = OpenRead();
-            using var target = Connect(fullPath, SqliteOpenMode.ReadWrite);
-            source.BackupDatabase(target);
+            lock (publicationGate)
+            {
+                CopySnapshot(fullPath);
+            }
+            using var target = Connect(fullPath, SqliteOpenMode.ReadOnly);
             var check = CheckIntegrity(target);
             if (!check.IsHealthy)
                 throw new InvalidDataException($"Application traffic archive failed its integrity check: {string.Join(", ", check.Messages)}");
@@ -209,6 +212,27 @@ public sealed partial class ApplicationTrafficHistory
         {
             File.Delete(fullPath);
             throw;
+        }
+    }
+
+    private void CopySnapshot(string destination)
+    {
+        var elapsed = Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                using var source = OpenRead();
+                using var target = Connect(destination, SqliteOpenMode.ReadWrite);
+                source.BackupDatabase(target);
+                return;
+            }
+            catch (SqliteException error) when (error.SqliteErrorCode is 5 or 6 && elapsed.Elapsed < TimeSpan.FromSeconds(5))
+            {
+                // BackupDatabase can return BUSY immediately when another process is publishing.
+                // Discard both connections before retrying the snapshot.
+                Thread.Sleep(50);
+            }
         }
     }
 
