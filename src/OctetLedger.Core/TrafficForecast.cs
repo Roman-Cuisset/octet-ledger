@@ -77,7 +77,6 @@ public static class TrafficForecast
             : null;
         var projected = observed;
         DateTimeOffset? limitAt = null;
-        if (limitBytes is { } bytes && observed.In(direction) >= bytes) limitAt = cutoff;
         var remaining = period with { Start = cutoff };
         var segments = AnalyticsCalendar.Split(remaining, byWeekday is null ? AnalyticsGranularity.Total : AnalyticsGranularity.Day);
         foreach (var segment in segments)

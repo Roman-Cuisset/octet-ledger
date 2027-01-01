@@ -52,7 +52,7 @@ public static class AnalyticsReportWriter
             var line = format switch
             {
                 AnalyticsReportFormat.Text => $"[{Plain(row.Section)}] {Plain(row.Label)}  {Plain(row.Value)} {row.Unit}  {Plain(row.Quality)}".TrimEnd(),
-                AnalyticsReportFormat.Csv => string.Join(',', Csv(row.Section), Csv(row.Label), Csv(row.Value), Csv(row.Unit), Csv(row.Quality)),
+                AnalyticsReportFormat.Csv => string.Join(',', Csv(row.Section), Csv(row.Label), Csv(row.Value, row.Numeric), Csv(row.Unit), Csv(row.Quality)),
                 _ => $"<tr><td>{WebUtility.HtmlEncode(row.Section)}</td><th scope=\"row\">{WebUtility.HtmlEncode(row.Label)}</th>" +
                     $"<td>{WebUtility.HtmlEncode(row.Value)}</td><td>{WebUtility.HtmlEncode(row.Unit)}</td><td>{WebUtility.HtmlEncode(row.Quality)}</td></tr>"
             };
@@ -144,7 +144,7 @@ public static class AnalyticsReportWriter
     }
 
     private static ReportCell Value(string section, string label, decimal? number, string unit) =>
-        new(section, label, Number(number), unit);
+        new(section, label, Number(number), unit, Numeric: number.HasValue);
 
     private static string Range(DateTimeOffset from, DateTimeOffset to) =>
         from.ToString("O", CultureInfo.InvariantCulture) + " / " + to.ToString("O", CultureInfo.InvariantCulture);
@@ -153,16 +153,16 @@ public static class AnalyticsReportWriter
 
     private static string Plain(string value) => string.Concat(value.Select(character => char.IsControl(character) ? ' ' : character));
 
-    private static string Csv(string value)
+    private static string Csv(string value, bool numeric = false)
     {
         var trimmed = value.AsSpan().TrimStart();
-        if (trimmed.Length > 0 && trimmed[0] is '=' or '+' or '-' or '@' ||
-            value.Length > 0 && value[0] is '\t' or '\r' or '\n')
+        if (!numeric && (trimmed.Length > 0 && trimmed[0] is '=' or '+' or '-' or '@' ||
+            value.Length > 0 && value[0] is '\t' or '\r' or '\n'))
             value = "'" + value;
         return "\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
     }
 
-    private sealed record ReportCell(string Section, string Label, string Value, string Unit = "", string Quality = "");
+    private sealed record ReportCell(string Section, string Label, string Value, string Unit = "", string Quality = "", bool Numeric = false);
 
     private sealed class TimeZoneIdConverter : JsonConverter<TimeZoneInfo>
     {

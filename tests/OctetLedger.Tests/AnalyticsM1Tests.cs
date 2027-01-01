@@ -166,6 +166,9 @@ public sealed class AnalyticsM1Tests : IDisposable
         Assert.True(estimate.ExceedsLimit);
         var repeat = await TrafficForecast.EstimateAsync(engine, period, new(), at, method);
         Assert.Equal(estimate.EstimatedEndVolume, repeat.EstimatedEndVolume);
+        var alreadyExceeded = await TrafficForecast.EstimateAsync(engine, period, new(), at, method, limitBytes: 40_000);
+        Assert.True(alreadyExceeded.ExceedsLimit);
+        Assert.Null(alreadyExceeded.EstimatedLimitAt);
     }
 
     [Fact]
@@ -223,6 +226,10 @@ public sealed class AnalyticsM1Tests : IDisposable
         var reopened = new NetworkBudgetStore(BudgetFile);
         var second = Assert.Single(await new NetworkBudgetService(new(history), reopened).EvaluateAsync(at.AddMinutes(1)));
         Assert.Equal(first.Alerts, second.Alerts);
+        reopened.Update(first.Budget with { Name = "Renamed fixture budget" });
+        Assert.Equal(first.Alerts, reopened.ListAlerts());
+        reopened.Update(first.Budget with { Limit = 9_000 });
+        Assert.Empty(reopened.ListAlerts());
         var newCycle = Assert.Single(await service.EvaluateAsync(Origin.AddDays(1).AddMinutes(2)));
         Assert.Empty(newCycle.Alerts);
         Assert.Empty(reopened.ListAlerts());
@@ -294,18 +301,28 @@ public sealed class AnalyticsM1Tests : IDisposable
     [Fact]
     public async Task ReportsUseStableUnitsAndEncodeUserControlledNames()
     {
-        Seed(60, 3);
+        Seed(120, 3);
+        using (var db = Open())
+        using (var command = db.CreateCommand())
+        {
+            command.CommandText = "UPDATE traffic_minute SET bytes_received = 1 WHERE minute_epoch >= $boundary;";
+            command.Parameters.AddWithValue("$boundary", Origin.AddHours(1).ToUnixTimeSeconds());
+            command.ExecuteNonQuery();
+        }
         using var store = TrafficStore.OpenAnalytics(Database);
-        var snapshot = await new TrafficAnalytics(store).ReadAsync(new(Period(0, 1), AnalyticsGranularity.Hour, new()));
+        var analytics = new TrafficAnalytics(store);
+        var snapshot = await analytics.ReadAsync(new(Period(0, 1), AnalyticsGranularity.Hour, new()));
+        var comparison = await analytics.CompareAsync(Period(1, 2), Period(0, 1), new(), Origin.AddHours(2));
         var report = new AnalyticsReport(snapshot with
         {
             Ranking = [new("anything", "  =NAME <strong>&", new(1, 2), "raw_intervals")]
-        });
+        }, comparison);
         var html = await Export(report, AnalyticsReportFormat.Html);
         Assert.Contains("&lt;strong&gt;&amp;", html, StringComparison.Ordinal);
         Assert.Contains("@media print", html, StringComparison.Ordinal);
         var csv = await Export(report, AnalyticsReportFormat.Csv);
         Assert.Contains("\"'  =NAME", csv, StringComparison.Ordinal);
+        Assert.Contains("\"Total observed difference\",\"-120\",\"B\"", csv, StringComparison.Ordinal);
         using var json = JsonDocument.Parse(await Export(report, AnalyticsReportFormat.Json));
         Assert.Equal(1, json.RootElement.GetProperty("schemaVersion").GetInt32());
         Assert.Equal("UTC", json.RootElement.GetProperty("statistics").GetProperty("period").GetProperty("timeZone").GetString());
