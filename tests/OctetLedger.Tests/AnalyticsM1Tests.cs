@@ -299,6 +299,37 @@ public sealed class AnalyticsM1Tests : IDisposable
     }
 
     [Fact]
+    public async Task SqliteCancellationInterruptsAnAggregateBeforeItsFirstRow()
+    {
+        using var db = new SqliteConnection("Data Source=:memory:");
+        db.Open();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        db.CreateFunction("mark_reading", (long value) =>
+        {
+            started.TrySetResult();
+            return value;
+        });
+        using var command = db.CreateCommand();
+        command.CommandText = """
+            WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM numbers WHERE n < 100000000)
+            SELECT SUM(CASE WHEN n = 1 THEN mark_reading(n) ELSE n END) FROM numbers;
+            """;
+        using var cancellation = new CancellationTokenSource();
+        var reading = Task.Run(() =>
+        {
+            using var scope = SqliteReadCancellation.Observe(command, cancellation.Token);
+            return Assert.Throws<SqliteException>(() => command.ExecuteScalar());
+        });
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancellation.Cancel();
+        var error = await reading.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(SqliteReadCancellation.Interrupted, error.SqliteErrorCode);
+        using var check = db.CreateCommand();
+        check.CommandText = "SELECT 42;";
+        Assert.Equal(42L, (long)check.ExecuteScalar()!);
+    }
+
+    [Fact]
     public async Task ReportsUseStableUnitsAndEncodeUserControlledNames()
     {
         Seed(120, 3);

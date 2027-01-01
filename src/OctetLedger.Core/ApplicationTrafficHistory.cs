@@ -469,15 +469,22 @@ public sealed partial class ApplicationTrafficHistory
 
     private static List<T> Read<T>(SqliteCommand command, Func<SqliteDataReader, T> project, CancellationToken token)
     {
-        token.ThrowIfCancellationRequested();
-        using var reader = command.ExecuteReader();
-        var rows = new List<T>();
-        while (reader.Read())
+        using var progress = SqliteReadCancellation.Observe(command, token);
+        try
         {
-            token.ThrowIfCancellationRequested();
-            rows.Add(project(reader));
+            using var reader = command.ExecuteReader();
+            var rows = new List<T>();
+            while (reader.Read())
+            {
+                token.ThrowIfCancellationRequested();
+                rows.Add(project(reader));
+            }
+            return rows;
         }
-        return rows;
+        catch (SqliteException error) when (token.IsCancellationRequested && error.SqliteErrorCode == SqliteReadCancellation.Interrupted)
+        {
+            throw new OperationCanceledException(token);
+        }
     }
 
     private static TrafficApplication ReadApplication(SqliteDataReader reader) =>

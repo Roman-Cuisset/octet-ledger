@@ -114,7 +114,7 @@ public sealed partial class TrafficStore
         using var command = interfaceId is null
             ? HistoryCommand(transaction, sql, ("$from", FormatTimestamp(fromUtc)), ("$to", FormatTimestamp(toUtc)))
             : HistoryCommand(transaction, sql, ("$from", FormatTimestamp(fromUtc)), ("$to", FormatTimestamp(toUtc)), ("$id", interfaceId));
-        using var registration = cancellationToken.Register(static state => ((SqliteCommand)state!).Cancel(), command);
+        using var progress = SqliteReadCancellation.Observe(command, cancellationToken);
         try
         {
             using var reader = command.ExecuteReader();

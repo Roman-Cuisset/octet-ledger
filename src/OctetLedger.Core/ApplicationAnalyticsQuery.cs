@@ -25,10 +25,16 @@ public sealed partial class ApplicationTrafficHistory
     private List<AnalyticsRanking> RankApplications(AppTrafficQuery query, CancellationToken token)
     {
         using var database = OpenRead();
+        var from = query.FromUtc.ToUnixTimeSeconds();
+        var to = query.ToUtc.ToUnixTimeSeconds();
+        var scan = RankingIndex(database, from, to, token);
         var legacy = AttachLegacy(database) ? """
             UNION ALL
-            SELECT 'legacy:' || process_name, process_name, 4, 'windows-etw-legacy', 1, bytes_received, bytes_sent
+            SELECT 'legacy:' || process_name, process_name, 4, 'windows-etw-legacy', 1,
+                   SUM(bytes_received / 1000000000), SUM(bytes_received % 1000000000),
+                   SUM(bytes_sent / 1000000000), SUM(bytes_sent % 1000000000)
             FROM legacy.application_traffic_hour WHERE hour_utc >= $legacyFrom AND hour_utc < $legacyTo
+            GROUP BY process_name
             """ : "";
         var order = query.Sort switch
         {
@@ -38,15 +44,20 @@ public sealed partial class ApplicationTrafficHistory
             _ => "rq + tq + (rr + tr) / 1000000000 DESC, (rr + tr) % 1000000000 DESC"
         };
         using var ranking = Command(database, $"""
-            WITH source(identity, name, kind, mechanism, scope, rx, tx) AS (
-                SELECT a.identity, a.name, a.kind, h.mechanism, h.scope, h.rx, h.tx
-                FROM application_hour h JOIN application a ON a.id = h.application
-                WHERE h.hour_s >= $from AND h.hour_s < $to
+            WITH hourly_totals AS (
+                SELECT application, mechanism, scope,
+                       SUM(rx / 1000000000) AS rq, SUM(rx % 1000000000) AS rr,
+                       SUM(tx / 1000000000) AS tq, SUM(tx % 1000000000) AS tr
+                FROM application_hour {scan}
+                WHERE hour_s >= $from AND hour_s < $to
+                GROUP BY application, mechanism, scope
+            ), source(identity, name, kind, mechanism, scope, rq, rr, tq, tr) AS (
+                SELECT a.identity, a.name, a.kind, h.mechanism, h.scope, h.rq, h.rr, h.tq, h.tr
+                FROM hourly_totals h JOIN application a ON a.id = h.application
                 {legacy}
             ), totals AS (
                 SELECT identity, name, kind, mechanism, scope,
-                       SUM(rx / 1000000000) AS rq, SUM(rx % 1000000000) AS rr,
-                       SUM(tx / 1000000000) AS tq, SUM(tx % 1000000000) AS tr
+                       SUM(rq) AS rq, SUM(rr) AS rr, SUM(tq) AS tq, SUM(tr) AS tr
                 FROM source GROUP BY identity, mechanism, scope
             ), shares AS (
                 SELECT *, SUM(rq + tq) OVER scope_window AS sq, SUM(rr + tr) OVER scope_window AS sr
@@ -56,7 +67,7 @@ public sealed partial class ApplicationTrafficHistory
             WHERE ($id IS NULL OR identity = $id) AND ($search IS NULL OR instr(lower(name), lower($search)) > 0)
             ORDER BY {order}, identity, mechanism, scope LIMIT $limit OFFSET $offset;
             """);
-        Add(ranking, ("$from", query.FromUtc.ToUnixTimeSeconds()), ("$to", query.ToUtc.ToUnixTimeSeconds()),
+        Add(ranking, ("$from", from), ("$to", to),
             ("$id", query.ApplicationId), ("$search", query.Search), ("$limit", query.Count + 1), ("$offset", query.Offset));
         if (legacy.Length > 0)
             Add(ranking, ("$legacyFrom", query.FromUtc.ToString("O", CultureInfo.InvariantCulture)),
@@ -71,6 +82,19 @@ public sealed partial class ApplicationTrafficHistory
                 mechanism, (AppTrafficScope)row.GetInt32(4), (TrafficApplicationKind)row.GetInt32(2),
                 total > 0 ? volume.Total / total : null);
         }, token);
+    }
+
+    private static string RankingIndex(SqliteConnection database, long from, long to, CancellationToken token)
+    {
+        using var bounds = Command(database, """
+            SELECT (SELECT MIN(hour_s) FROM application_hour), (SELECT MAX(hour_s) FROM application_hour);
+            """);
+        var (first, last) = Read(bounds, row => row.IsDBNull(0) ? (0L, 0L) : (row.GetInt64(0), row.GetInt64(1) + 3600), token)[0];
+        var overlap = Math.Min(to, last) - Math.Max(from, first);
+        // A broad range can group by scanning the existing primary-key order once.
+        // Short windows still seek through the time index.
+        return overlap > 0 && overlap >= (last - first + 1) / 2
+            ? "INDEXED BY sqlite_autoindex_application_hour_1" : "";
     }
 
     internal Task<ApplicationAnalyticsData> ReadAnalyticsAsync(AnalyticsPeriod period, IReadOnlyList<AnalyticsPeriod> bins,
@@ -126,7 +150,7 @@ public sealed partial class ApplicationTrafficHistory
 
         void ReadHours(SqliteCommand command)
         {
-            using var registration = token.Register(static state => ((SqliteCommand)state!).Cancel(), command);
+            using var progress = SqliteReadCancellation.Observe(command, token);
             try
             {
                 using var reader = command.ExecuteReader();
@@ -142,7 +166,7 @@ public sealed partial class ApplicationTrafficHistory
                     else result.Intervals[index] = (result.Intervals[index] ?? default) + volume;
                 }
             }
-            catch (SqliteException error) when (token.IsCancellationRequested && error.SqliteErrorCode == 9)
+            catch (SqliteException error) when (token.IsCancellationRequested && error.SqliteErrorCode == SqliteReadCancellation.Interrupted)
             { throw new OperationCanceledException(token); }
         }
     }

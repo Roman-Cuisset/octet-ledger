@@ -134,7 +134,7 @@ public sealed partial class TrafficStore
             command.Transaction = transaction;
             command.CommandText = sql;
             BindRangeAndKeys(command, from, to, keys);
-            using var registration = token.Register(static state => ((SqliteCommand)state!).Cancel(), command);
+            using var progress = SqliteReadCancellation.Observe(command, token);
             try
             {
                 using var reader = command.ExecuteReader();
