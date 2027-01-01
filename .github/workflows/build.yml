@@ -195,6 +195,10 @@ jobs:
       - name: Restore
         run: dotnet restore
 
+      - name: Verify native ARM64 formatting
+        if: github.ref_name == 'qualification/0.17.0'
+        run: dotnet format OctetLedger.slnx --verify-no-changes --no-restore
+
       - name: Test on native ARM64
         shell: pwsh
         env:
@@ -364,6 +368,10 @@ jobs:
 
       - name: Restore
         run: dotnet restore
+
+      - name: Verify Linux formatting
+        if: github.ref_name == 'qualification/0.17.0'
+        run: dotnet format OctetLedger.slnx --verify-no-changes --no-restore
 
       - name: Build and test on native Linux
         env:
@@ -544,6 +552,10 @@ jobs:
 
       - name: Restore
         run: dotnet restore
+
+      - name: Verify macOS formatting
+        if: github.ref_name == 'qualification/0.17.0'
+        run: dotnet format OctetLedger.slnx --verify-no-changes --no-restore
 
       - name: Build and test on native macOS
         env:
