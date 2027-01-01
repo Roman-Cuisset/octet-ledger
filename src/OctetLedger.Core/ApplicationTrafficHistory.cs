@@ -37,6 +37,7 @@ public sealed partial class ApplicationTrafficHistory
     private const int SchemaVersion = 1;
     private readonly string path;
     private readonly string legacyPath;
+    private readonly Lock publicationGate = new();
 
     public static int CurrentSchemaVersion => SchemaVersion;
 
@@ -58,6 +59,16 @@ public sealed partial class ApplicationTrafficHistory
                 row.HourUtc != ApplicationTrafficAggregation.Hour(row.HourUtc)))
             throw new ArgumentException("Invalid application traffic publication.", nameof(batch));
 
+        // Serialize callers sharing this history instance before SQLite arbitrates
+        // with readers and other processes. Parallel retries retain their batch ID.
+        lock (publicationGate)
+        {
+            AppendPublication(batch);
+        }
+    }
+
+    private void AppendPublication(AppTrafficBatch batch)
+    {
         using var connection = OpenWrite();
         using var transaction = connection.BeginTransaction();
         using var publication = Command(connection, """
